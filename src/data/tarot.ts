@@ -151,11 +151,6 @@ export interface DrawnCard {
   reversed: boolean;
 }
 
-export function drawThree(): DrawnCard[] {
-  const picked = shuffle(DECK).slice(0, 3);
-  return picked.map((card) => ({ card, reversed: Math.random() < 0.32 }));
-}
-
 export const POSITIONS = ["Pasado", "Presente", "Futuro"] as const;
 
 const OPENERS = [

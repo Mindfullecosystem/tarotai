@@ -2,9 +2,63 @@
 <html lang="es">
   <head>
     <meta charset="UTF-8" />
+    <script>
+      (function () {
+        function ensureWritableFetch() {
+          try {
+            var target = window;
+            var desc = null;
+            while (target) {
+              desc = Object.getOwnPropertyDescriptor(target, "fetch");
+              if (desc) break;
+              target = Object.getPrototypeOf(target);
+            }
+            if (desc && desc.get && !desc.set) {
+              var origGetter = desc.get;
+              var customFetch = null;
+              var defTarget = desc.configurable ? target : window;
+              Object.defineProperty(defTarget, "fetch", {
+                configurable: true,
+                enumerable: desc.enumerable !== false,
+                get: function () {
+                  return customFetch || origGetter.call(window);
+                },
+                set: function (fn) {
+                  if (typeof fn === "function") {
+                    customFetch = fn;
+                  }
+                },
+              });
+            }
+          } catch (_) {}
+        }
+        window.__ensureWritableFetch = ensureWritableFetch;
+        ensureWritableFetch();
+        document.addEventListener("readystatechange", ensureWritableFetch, true);
+        window.addEventListener("DOMContentLoaded", ensureWritableFetch, true);
+        window.addEventListener(
+          "error",
+          function (e) {
+            var src = String((e && e.filename) || (e && e.error && e.error.stack) || "");
+            var msg = String((e && e.message) || "");
+            if (
+              src.indexOf("chrome-extension://") !== -1 ||
+              src.indexOf("moz-extension://") !== -1 ||
+              msg.indexOf("Cannot set property fetch of #<Window>") !== -1
+            ) {
+              e.stopImmediatePropagation();
+              e.preventDefault();
+            }
+          },
+          true
+        );
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%23160f24'/%3E%3Cpath d='M50 12 L58 42 L88 50 L58 58 L50 88 L42 58 L12 50 L42 42 Z' fill='%23d9b36c'/%3E%3C/svg%3E" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="description" content="Arcana — oráculo interactivo. Tirada de tres cartas, los 78 arcanos y reserva de lecturas con pago seguro vía SumUp." />
+    <meta property="og:title" content="Arcana · Oráculo interactivo de Tarot" />
+    <meta property="og:description" content="Arcana — oráculo interactivo. Tirada de tres cartas, los 78 arcanos y reserva de lecturas con pago seguro vía SumUp." />
     <meta name="theme-color" content="#100a1c" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,6 +70,7 @@
     <noscript>
       <p style="color:#efe6d4;font-family:Georgia,serif;text-align:center;padding:3rem">Arcana necesita JavaScript para abrir el oráculo.</p>
     </noscript>
+    <script>window.__ensureWritableFetch && window.__ensureWritableFetch();</script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

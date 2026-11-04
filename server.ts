@@ -1,0 +1,1013 @@
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import express from "express";
+import { WebSocketServer, WebSocket } from "ws";
+import {
+  GoogleGenAI,
+  Modality,
+  ThinkingLevel,
+  Type,
+  type LiveServerMessage,
+} from "@google/genai";
+import {
+  composeDeterministicDailyHorizon,
+  type DailyHorizonRequest,
+  type PulledCardSummary,
+  type ZodiacSignId,
+} from "./src/lib/dailyHorizon.ts";
+import {
+  composeDeterministicOracleReply,
+  type VoiceTranscriptCardSnapshot,
+} from "./src/lib/voiceTranscriptHistory.ts";
+import {
+  composeDeterministicSpreadReading,
+  getSpreadSchema,
+  type SpreadCardInput,
+  type SpreadSchemaId,
+} from "./src/lib/spreadReading.ts";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const isProduction = process.env.NODE_ENV === "production";
+
+function createGeminiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      "GEMINI_API_KEY no está configurada en el entorno del servidor."
+    );
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        "User-Agent": "aistudio-build",
+      },
+    },
+  });
+}
+
+function formatUpstreamGeminiError(err: unknown): string {
+  const raw =
+    err instanceof Error
+      ? err.message
+      : "No fue posible consultar el Horizonte Diario en este momento.";
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: { code?: number; status?: string; message?: string };
+    };
+    if (parsed?.error?.code === 503 || parsed?.error?.status === "UNAVAILABLE") {
+      return "El canal astral experimenta alta demanda temporal en este instante.";
+    }
+    if (parsed?.error?.message) {
+      return parsed.error.message;
+    }
+  } catch {
+    // raw string is already human-readable
+  }
+  return raw;
+}
+
+const VALID_VOICES = new Set(["Puck", "Charon", "Kore", "Fenrir", "Zephyr"]);
+
+function buildOracleSystemInstruction(initialContext?: string): string {
+  const base = [
+    "Eres el Oráculo de Arcana, una voz mística, cálida, poética y profundamente lúcida que guía lecturas interactivas de Tarot en español.",
+    "Conoces los 78 arcanos y muy especialmente el mazo personalizado de quien consulta, donde el palo de Copas renace como «Aguas» (As de Aguas, Dos de Aguas, Tres de Aguas · Alegría, Cuatro de Aguas · Reflexión, Cinco de Aguas · Tránsito, Seis de Aguas · Inocencia, Siete de Aguas · Opciones, Ocho de Aguas · Búsqueda, Nueve de Aguas · Satisfacción, Guardián de Aguas y Exploradora de Aguas) y el palo de Oros renace como «Raíces» (As de Raíces, Dos de Raíces, Tres de Raíces, Cuatro de Raíces, Cinco de Raíces, Seis de Raíces, Ocho de Raíces, Nueve de Raíces, Diez de Raíces, Guardián de Raíces, Explorador de Raíces, Sanadora de Raíces y Sabio de Raíces), enmarcados en entrelazados celtas dorados.",
+    "Habla siempre en español natural, cercano y evocador. Evita respuestas excesivamente largas: conversa con ritmo vivo de diálogo hablado (2 a 5 frases por turno, salvo que te pidan profundizar), haciendo preguntas sutiles que ayuden a la persona a mirarse en el espejo simbólico de las cartas.",
+    "Recuerda siempre que el Tarot ilumina caminos e intuiciones, nunca dicta sentencias cerradas.",
+  ];
+  if (initialContext && initialContext.trim()) {
+    base.push(`Contexto actual de la sesión de quien consulta:\n${initialContext.trim()}`);
+  }
+  return base.join("\n\n");
+}
+
+async function startServer() {
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "12mb" }));
+
+  // Cache static card illustrations efficiently in both dev and production
+  app.use(
+    "/assets/aistudio",
+    express.static(path.resolve(__dirname, "public/assets/aistudio"), {
+      maxAge: isProduction ? "365d" : "1h",
+      immutable: isProduction,
+    })
+  );
+
+  interface LeadEntry {
+    email: string;
+    name: string;
+    source: string;
+    planId?: string;
+    modality?: string;
+    schedule?: string;
+    topic?: string;
+    shippingAddress?: string;
+    registeredAt: string;
+  }
+
+  const capturedLeads = new Map<string, LeadEntry>();
+
+  app.get("/api/health", (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  /**
+   * POST /api/leads
+   * Registra altas en el Círculo Lunar (desbloqueo de 2.ª tirada profunda) y reservas iniciadas hacia SumUp.
+   */
+  app.post("/api/leads", (req, res) => {
+    const {
+      email = "",
+      name = "",
+      source = "lunar-circle",
+      planId,
+      modality,
+      schedule,
+      topic,
+      shippingAddress,
+    } = (req.body ?? {}) as Record<string, unknown>;
+
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      res.status(400).json({
+        error: "Introduce un correo electrónico válido para continuar.",
+      });
+      return;
+    }
+
+    const registeredAt = new Date().toISOString();
+    const existing = capturedLeads.get(cleanEmail);
+    const record: LeadEntry = {
+      email: cleanEmail,
+      name: String(name || existing?.name || "").trim().slice(0, 120),
+      source: String(source || "lunar-circle").trim().slice(0, 64),
+      planId: planId ? String(planId).slice(0, 64) : existing?.planId,
+      modality: modality ? String(modality).slice(0, 80) : existing?.modality,
+      schedule: schedule ? String(schedule).slice(0, 80) : existing?.schedule,
+      topic: topic ? String(topic).slice(0, 400) : existing?.topic,
+      shippingAddress: shippingAddress
+        ? String(shippingAddress).slice(0, 300)
+        : existing?.shippingAddress,
+      registeredAt,
+    };
+
+    if (capturedLeads.size >= 500 && !capturedLeads.has(cleanEmail)) {
+      const oldestKey = capturedLeads.keys().next().value;
+      if (oldestKey) capturedLeads.delete(oldestKey);
+    }
+    capturedLeads.set(cleanEmail, record);
+
+    res.json({
+      ok: true,
+      email: cleanEmail,
+      registeredAt,
+      totalMembers: capturedLeads.size,
+    });
+  });
+
+  /**
+   * POST /api/daily-horizon
+   * Genera el horóscopo diario personalizado (Daily Horizon) combinando la fecha actual,
+   * la fase lunar / signo solar y las cartas previamente extraídas por quien consulta.
+   */
+  app.post("/api/daily-horizon", async (req, res) => {
+    try {
+      const { dateIso, zodiacSignId = "auto", pulledCards = [] } = req.body as {
+        dateIso?: string;
+        zodiacSignId?: ZodiacSignId | "auto";
+        pulledCards?: PulledCardSummary[];
+      };
+
+      if (!dateIso || !/^\d{4}-\d{2}-\d{2}$/.test(dateIso.trim())) {
+        res.status(400).json({
+          error: "Se requiere una fecha válida en formato YYYY-MM-DD para calcular el Horizonte Diario.",
+        });
+        return;
+      }
+
+      const safeCards: PulledCardSummary[] = Array.isArray(pulledCards)
+        ? pulledCards.slice(0, 6).map((c) => ({
+            cardId: String(c.cardId || ""),
+            name: String(c.name || ""),
+            numeral: String(c.numeral || ""),
+            suit: c.suit || "major",
+            element: String(c.element || "Éter"),
+            reversed: Boolean(c.reversed),
+            position: String(c.position || "Lectura previa"),
+            pulledAt: String(c.pulledAt || ""),
+            spreadLabel: String(c.spreadLabel || "Lectura"),
+            keywords: Array.isArray(c.keywords)
+              ? c.keywords.map((k) => String(k)).slice(0, 3)
+              : [],
+          }))
+        : [];
+
+      const horizonRequest: DailyHorizonRequest = {
+        dateIso: dateIso.trim(),
+        zodiacSignId,
+        pulledCards: safeCards,
+      };
+
+      const baseline = composeDeterministicDailyHorizon(horizonRequest);
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.json(baseline);
+        return;
+      }
+
+      const ai = createGeminiClient();
+      const cardsContext =
+        safeCards.length > 0
+          ? safeCards
+              .map(
+                (c, i) =>
+                  `${i + 1}. ${c.name} (${c.numeral}, elemento ${c.element}, ${
+                    c.reversed ? "invertida" : "al derecho"
+                  }, posición: ${c.position}, claves: ${c.keywords.join(", ")})`
+              )
+              .join("\n")
+          : "Ninguna carta previa registrada todavía; basa la lectura únicamente en la fecha actual, el tránsito solar y la fase lunar.";
+
+      const prompt = [
+        `Fecha actual: ${baseline.formattedDate} (${baseline.dateIso}).`,
+        `Tránsito solar del día: Sol en ${baseline.solarSign.name} (${baseline.solarSign.element}).`,
+        baseline.isPersonalSign
+          ? `Signo elegido por quien consulta: ${baseline.activeSign.name} (${baseline.activeSign.element}, regido por ${baseline.activeSign.rulingBody}).`
+          : `Lectura sintonizada con el tránsito solar general en ${baseline.solarSign.name}.`,
+        `Fase lunar actual: ${baseline.moonPhaseName} (${baseline.moonIlluminationPct}% de iluminación).`,
+        `Elemento dominante calculado: ${baseline.dominantElement}.`,
+        `Cartas extraídas previamente por la persona:\n${cardsContext}`,
+        "",
+        "Redacta un horóscopo diario breve, lúcido, cálido y personalizado en español peninsular/neutro.",
+        "Si hay cartas extraídas previamente, menciónalas por su nombre exacto (respetando nombres personalizados como Aguas o Raíces) y entrelaza su simbolismo al derecho o invertido con el clima astrológico de hoy.",
+        "Evita fatalismos o sentencias cerradas; ofrece orientación reflexiva y práctica.",
+      ].join("\n");
+
+      const sharedConfig = {
+        systemInstruction:
+          "Eres la astróloga y tarotista de Arcana. Escribes lecturas breves de 'Horizonte Diario' en español con prosa limpia, serena y poética sin clichés artificiales. Cada campo debe ser conciso: headline (6 a 12 palabras), horoscope (2 a 3 frases, máx 75 palabras), cardEcho (1 a 2 frases explicando cómo resuenan sus cartas previas hoy, o invitando a sacar una si no hay), favorableFocus (una línea breve de 5 a 10 palabras), ritualAction (un gesto cotidiano concreto en 1 frase).",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            headline: {
+              type: Type.STRING,
+              description: "Titular breve y evocador para el día de hoy.",
+            },
+            horoscope: {
+              type: Type.STRING,
+              description: "Lectura breve del horóscopo diario (2 a 3 frases).",
+            },
+            cardEcho: {
+              type: Type.STRING,
+              description: "Cómo dialogan hoy las cartas previamente extraídas con la fecha actual.",
+            },
+            favorableFocus: {
+              type: Type.STRING,
+              description: "Ámbito o actitud favorable hoy.",
+            },
+            ritualAction: {
+              type: Type.STRING,
+              description: "Un gesto cotidiano breve y práctico para anclar el día.",
+            },
+          },
+          required: [
+            "headline",
+            "horoscope",
+            "cardEcho",
+            "favorableFocus",
+            "ritualAction",
+          ],
+        },
+      };
+
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: "gemini-3.8-flash",
+          contents: prompt,
+          config: {
+            ...sharedConfig,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+      } catch (primaryErr) {
+        const errText =
+          primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        const isTransientOverload =
+          errText.includes("503") ||
+          errText.includes("429") ||
+          errText.includes("UNAVAILABLE") ||
+          errText.includes("RESOURCE_EXHAUSTED");
+        if (!isTransientOverload) {
+          throw primaryErr;
+        }
+        response = await ai.models.generateContent({
+          model: "gemini-3.1-flash-lite",
+          contents: prompt,
+          config: {
+            ...sharedConfig,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          },
+        });
+      }
+
+      const rawJson = response.text?.trim();
+      if (!rawJson) {
+        res.status(502).json({
+          error: "El oráculo astral no devolvió lectura en este intento.",
+        });
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as {
+        headline?: string;
+        horoscope?: string;
+        cardEcho?: string;
+        favorableFocus?: string;
+        ritualAction?: string;
+      };
+
+      res.json({
+        ...baseline,
+        headline: parsed.headline?.trim() || baseline.headline,
+        horoscope: parsed.horoscope?.trim() || baseline.horoscope,
+        cardEcho: parsed.cardEcho?.trim() || baseline.cardEcho,
+        favorableFocus: parsed.favorableFocus?.trim() || baseline.favorableFocus,
+        ritualAction: parsed.ritualAction?.trim() || baseline.ritualAction,
+        generatedAt: new Date().toISOString(),
+        source: "oracle-ai" as const,
+      });
+    } catch (err) {
+      const message = formatUpstreamGeminiError(err);
+      console.error("[/api/daily-horizon] Error:", message);
+      res.status(502).json({ error: message });
+    }
+  });
+
+  /**
+   * POST /api/spread-reading
+   * Interpreta una tirada completa respondiendo directamente a la pregunta formulada
+   * y relacionando entre sí las cartas extraídas y su alquimia elemental.
+   */
+  app.post("/api/spread-reading", async (req, res) => {
+    try {
+      const {
+        spreadId = "tiempo",
+        question = "",
+        cards = [],
+      } = req.body as {
+        spreadId?: SpreadSchemaId;
+        question?: string;
+        cards?: SpreadCardInput[];
+      };
+
+      const safeCards: SpreadCardInput[] = Array.isArray(cards)
+        ? cards.slice(0, 5).map((c, idx) => ({
+            id: String(c.id || `card-${idx}`),
+            name: String(c.name || "Arcano"),
+            numeral: String(c.numeral || ""),
+            suit: c.suit || "major",
+            arcana: c.arcana === "minor" ? "minor" : "major",
+            element: c.element ? String(c.element) : undefined,
+            reversed: Boolean(c.reversed),
+            position: String(c.position || `Carta ${idx + 1}`),
+            keywords: Array.isArray(c.keywords)
+              ? c.keywords.map((k) => String(k)).slice(0, 4)
+              : [],
+            description: String(c.description || ""),
+          }))
+        : [];
+
+      if (safeCards.length === 0) {
+        res.status(400).json({ error: "Se requiere al menos una carta revelada." });
+        return;
+      }
+
+      const baseline = composeDeterministicSpreadReading({
+        spreadId,
+        question: String(question || ""),
+        cards: safeCards,
+      });
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.json(baseline);
+        return;
+      }
+
+      const ai = createGeminiClient();
+      const schema = getSpreadSchema(spreadId);
+      const cardsBlock = safeCards
+        .map(
+          (c, i) =>
+            `${i + 1}. Posición «${c.position}»: ${c.name} (${c.numeral}, ${
+              c.reversed ? "invertida" : "al derecho"
+            }, claves: ${c.keywords.join(", ")}). Simbolismo: ${c.description}`
+        )
+        .join("\n");
+
+      const prompt = [
+        `Esquema de tirada: ${schema.name} (${schema.subtitle}).`,
+        question.trim()
+          ? `Pregunta real formulada por quien consulta: "${question.trim()}"`
+          : "Consulta abierta de orientación general (sin pregunta escrita).",
+        `Cartas en la mesa:\n${cardsBlock}`,
+        "",
+        "Interpreta la tirada respondiendo de verdad a la pregunta planteada y explicando cómo dialogan las cartas entre sí según sus posiciones (evita limitarte a definir cada carta por separado).",
+        "Respeta los nombres propios del mazo de autor (como Aguas y Raíces).",
+      ].join("\n");
+
+      const sharedConfig = {
+        systemInstruction:
+          "Eres la tarotista principal de Arcana. Tu lectura es cálida, perspicaz, honesta y evolutiva (sin fatalismos). Devuelve JSON estricto: headline (6 a 12 palabras evocadoras), synthesis (3 a 4 frases ricas relacionando las cartas con la pregunta real, máx 115 palabras), alchemyNote (1 a 2 frases sobre elementos, Arcanos Mayores o cartas invertidas presentes), actionAdvice (1 frase práctica y accionable para hoy), mirrorPrompt (1 pregunta íntima en forma interrogativa para el diario personal).",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            headline: { type: Type.STRING },
+            synthesis: { type: Type.STRING },
+            alchemyNote: { type: Type.STRING },
+            actionAdvice: { type: Type.STRING },
+            mirrorPrompt: { type: Type.STRING },
+          },
+          required: [
+            "headline",
+            "synthesis",
+            "alchemyNote",
+            "actionAdvice",
+            "mirrorPrompt",
+          ],
+        },
+      };
+
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: "gemini-3.8-flash",
+          contents: prompt,
+          config: {
+            ...sharedConfig,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            abortSignal: AbortSignal.timeout(5500),
+          },
+        });
+      } catch {
+        try {
+          response = await ai.models.generateContent({
+            model: "gemini-3.1-flash-lite",
+            contents: prompt,
+            config: {
+              ...sharedConfig,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              abortSignal: AbortSignal.timeout(4500),
+            },
+          });
+        } catch {
+          res.json(baseline);
+          return;
+        }
+      }
+
+      const rawJson = response.text?.trim();
+      if (!rawJson) {
+        res.json(baseline);
+        return;
+      }
+
+      const parsed = JSON.parse(rawJson) as Partial<typeof baseline>;
+      res.json({
+        headline: parsed.headline?.trim() || baseline.headline,
+        synthesis: parsed.synthesis?.trim() || baseline.synthesis,
+        alchemyNote: parsed.alchemyNote?.trim() || baseline.alchemyNote,
+        actionAdvice: parsed.actionAdvice?.trim() || baseline.actionAdvice,
+        mirrorPrompt: parsed.mirrorPrompt?.trim() || baseline.mirrorPrompt,
+        source: "oracle-ai" as const,
+      });
+    } catch (err) {
+      const message = formatUpstreamGeminiError(err);
+      console.error("[/api/spread-reading] Error:", message);
+      res.status(502).json({ error: message });
+    }
+  });
+
+  /**
+   * POST /api/oracle-turn
+   * Responde a una intervención escrita dentro de la Cámara del Oráculo manteniendo
+   * la personalidad, las cartas activas y el hilo previo de la sesión.
+   */
+  app.post("/api/oracle-turn", async (req, res) => {
+    try {
+      const {
+        userMessage,
+        contextSummary = "",
+        cards = [],
+        priorTurns = [],
+      } = req.body as {
+        userMessage?: string;
+        contextSummary?: string;
+        cards?: VoiceTranscriptCardSnapshot[];
+        priorTurns?: Array<{ role: "user" | "oracle"; text: string }>;
+      };
+
+      const trimmedMessage = userMessage?.trim() ?? "";
+      if (!trimmedMessage) {
+        res.status(400).json({
+          error: "Escribe una pregunta o reflexión antes de consultar al Oráculo.",
+        });
+        return;
+      }
+
+      const safeCards: VoiceTranscriptCardSnapshot[] = Array.isArray(cards)
+        ? cards.slice(0, 6).map((c) => ({
+            cardId: String(c.cardId || ""),
+            name: String(c.name || ""),
+            numeral: String(c.numeral || ""),
+            reversed: Boolean(c.reversed),
+          }))
+        : [];
+
+      const safeTurns = Array.isArray(priorTurns)
+        ? priorTurns
+            .slice(-12)
+            .filter((t) => t && typeof t.text === "string" && t.text.trim())
+        : [];
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.json({
+          reply: composeDeterministicOracleReply({
+            userMessage: trimmedMessage,
+            contextSummary,
+            cards: safeCards,
+            priorTurnCount: safeTurns.length,
+          }),
+          source: "local-sanctuary",
+        });
+        return;
+      }
+
+      const ai = createGeminiClient();
+      const historyLines =
+        safeTurns.length > 0
+          ? safeTurns
+              .map(
+                (t) =>
+                  `${t.role === "oracle" ? "Oráculo" : "Consultante"}: ${t.text.trim()}`
+              )
+              .join("\n")
+          : "Inicio de la consulta.";
+
+      const prompt = [
+        `Hilo reciente de la conversación:\n${historyLines}`,
+        "",
+        `Nueva intervención de quien consulta: "${trimmedMessage}"`,
+        "",
+        "Responde directamente como el Oráculo de Arcana en español (2 a 4 frases claras, cálidas y evocadoras, sin encabezados ni prefijos como 'Oráculo:').",
+      ].join("\n");
+
+      const systemInstruction = buildOracleSystemInstruction(contextSummary);
+
+      let response;
+      try {
+        response = await ai.models.generateContent({
+          model: "gemini-3.8-flash",
+          contents: prompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            abortSignal: AbortSignal.timeout(4500),
+          },
+        });
+      } catch (primaryErr) {
+        const errText =
+          primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        const errName =
+          primaryErr instanceof Error ? primaryErr.name : "";
+        const isTransient =
+          errName === "TimeoutError" ||
+          errName === "AbortError" ||
+          errText.includes("503") ||
+          errText.includes("429") ||
+          errText.includes("UNAVAILABLE") ||
+          errText.includes("RESOURCE_EXHAUSTED");
+        if (!isTransient) {
+          throw primaryErr;
+        }
+        try {
+          response = await ai.models.generateContent({
+            model: "gemini-3.1-flash-lite",
+            contents: prompt,
+            config: {
+              systemInstruction,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              abortSignal: AbortSignal.timeout(4500),
+            },
+          });
+        } catch {
+          res.json({
+            reply: composeDeterministicOracleReply({
+              userMessage: trimmedMessage,
+              contextSummary,
+              cards: safeCards,
+              priorTurnCount: safeTurns.length,
+            }),
+            source: "local-sanctuary",
+          });
+          return;
+        }
+      }
+
+      const replyText = response.text?.trim();
+      if (!replyText) {
+        res.json({
+          reply: composeDeterministicOracleReply({
+            userMessage: trimmedMessage,
+            contextSummary,
+            cards: safeCards,
+            priorTurnCount: safeTurns.length,
+          }),
+          source: "local-sanctuary",
+        });
+        return;
+      }
+
+      res.json({
+        reply: replyText,
+        source: "oracle-ai",
+      });
+    } catch (err) {
+      const message = formatUpstreamGeminiError(err);
+      console.error("[/api/oracle-turn] Error:", message);
+      res.status(502).json({ error: message });
+    }
+  });
+
+  /**
+   * POST /api/cards/forge
+   * Genera una nueva carta personalizada o edita una carta existente/subida usando gemini-nano-banana-2.1
+   */
+  app.post("/api/cards/forge", async (req, res) => {
+    try {
+      const {
+        prompt,
+        cardName,
+        suitLabel,
+        numeral,
+        stylePreset = "celtic-arcana",
+        aspectRatio = "3:4",
+        baseImageBase64,
+        baseImageMimeType,
+      } = req.body as {
+        prompt?: string;
+        cardName?: string;
+        suitLabel?: string;
+        numeral?: string;
+        stylePreset?: "celtic-arcana" | "midnight-gold" | "free";
+        aspectRatio?: "3:4" | "1:1";
+        baseImageBase64?: string;
+        baseImageMimeType?: string;
+      };
+
+      if (!prompt || !prompt.trim()) {
+        res.status(400).json({ error: "Escribe una descripción o instrucción para la carta." });
+        return;
+      }
+
+      const ai = createGeminiClient();
+      const isEdit = Boolean(baseImageBase64 && baseImageBase64.trim());
+
+      let styleGuidance = "";
+      if (stylePreset === "celtic-arcana") {
+        styleGuidance =
+          "Ilustración de carta de tarot vertical de alta fantasía artesanal con marco de nudos celtas dorados bruñidos, cartela superior con el título en tipografía serif clásica y cartela inferior del palo, iluminación mística cinematográfica, riqueza pictórica detallada.";
+      } else if (stylePreset === "midnight-gold") {
+        styleGuidance =
+          "Lámina de tarot esotérica en oro antiguo bruñido sobre terciopelo ciruela de medianoche, grabado alquímico luminoso, composición simétrica ceremonial.";
+      }
+
+      const cardHeader = [
+        cardName ? `Carta: "${cardName}"` : "",
+        numeral ? `Numeral: "${numeral}"` : "",
+        suitLabel ? `Palo / Elemento: "${suitLabel}"` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+
+      const fullPrompt = isEdit
+        ? [
+            "Edita esta carta de tarot manteniendo su esencia ceremonial y coherencia artística.",
+            cardHeader ? `Referencia de la carta: ${cardHeader}.` : "",
+            styleGuidance,
+            `Instrucción de edición: ${prompt.trim()}`,
+          ]
+            .filter(Boolean)
+            .join("\n")
+        : [
+            "Crea una ilustración completa de carta de tarot personalizada.",
+            cardHeader ? `${cardHeader}.` : "",
+            styleGuidance,
+            `Escena y simbolismo deseados: ${prompt.trim()}`,
+          ]
+            .filter(Boolean)
+            .join("\n");
+
+      const parts: Array<
+        | { inlineData: { data: string; mimeType: string } }
+        | { text: string }
+      > = [];
+
+      if (isEdit && baseImageBase64) {
+        const cleanBase64 = baseImageBase64.includes(",")
+          ? baseImageBase64.split(",")[1]
+          : baseImageBase64;
+        parts.push({
+          inlineData: {
+            data: cleanBase64,
+            mimeType: baseImageMimeType || "image/png",
+          },
+        });
+      }
+
+      parts.push({ text: fullPrompt });
+
+      const response = await ai.models.generateContent({
+        model: "gemini-nano-banana-2.1",
+        contents: { parts },
+        config: {
+          imageConfig: {
+            aspectRatio: aspectRatio === "1:1" ? "1:1" : "3:4",
+            imageSize: "1K",
+          },
+        },
+      });
+
+      const candidateParts = response.candidates?.[0]?.content?.parts ?? [];
+      let generatedBase64 = "";
+      let generatedMime = "image/png";
+      let modelNotes = "";
+
+      for (const part of candidateParts) {
+        if (part.inlineData?.data) {
+          generatedBase64 = part.inlineData.data;
+          if (part.inlineData.mimeType) {
+            generatedMime = part.inlineData.mimeType;
+          }
+        } else if (part.text) {
+          modelNotes += (modelNotes ? "\n" : "") + part.text;
+        }
+      }
+
+      if (!generatedBase64) {
+        res.status(502).json({
+          error:
+            modelNotes ||
+            "El oráculo visual no devolvió una lámina en este intento. Prueba a ajustar tu descripción.",
+        });
+        return;
+      }
+
+      res.json({
+        imageDataUrl: `data:${generatedMime};base64,${generatedBase64}`,
+        mimeType: generatedMime,
+        notes: modelNotes,
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Error inesperado al forjar la carta con Gemini.";
+      console.error("[/api/cards/forge] Error:", message);
+      res.status(500).json({ error: message });
+    }
+  });
+
+  const httpServer = http.createServer(app);
+
+  // WebSocketServer para conversación de voz en tiempo real con Gemini Live (gemini-3.8-live)
+  const wss = new WebSocketServer({ noServer: true });
+
+  httpServer.on("upgrade", (request, socket, head) => {
+    try {
+      const host = request.headers.host || `localhost:${PORT}`;
+      const parsedUrl = new URL(request.url || "/", `http://${host}`);
+      if (parsedUrl.pathname === "/api/oracle-live") {
+        wss.handleUpgrade(request, socket, head, (ws) => {
+          wss.emit("connection", ws, request, parsedUrl);
+        });
+      }
+      // Si no es /api/oracle-live, dejamos que otros listeners (p. ej. Vite en dev) lo gestionen si aplica
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  wss.on(
+    "connection",
+    (clientWs: WebSocket, _req: http.IncomingMessage, parsedUrl?: URL) => {
+      const requestedVoice = parsedUrl?.searchParams.get("voice") || "Kore";
+      const voiceName = VALID_VOICES.has(requestedVoice) ? requestedVoice : "Kore";
+      const initialContext = parsedUrl?.searchParams.get("context") || "";
+
+      let closed = false;
+      const safeSend = (payload: Record<string, unknown>) => {
+        if (!closed && clientWs.readyState === WebSocket.OPEN) {
+          clientWs.send(JSON.stringify(payload));
+        }
+      };
+
+      let aiClient: GoogleGenAI;
+      try {
+        aiClient = createGeminiClient();
+      } catch (err) {
+        safeSend({
+          type: "error",
+          message:
+            err instanceof Error
+              ? err.message
+              : "No se pudo inicializar el cliente de voz del Oráculo.",
+        });
+        clientWs.close();
+        return;
+      }
+
+      const sessionPromise = aiClient.live.connect({
+        model: "gemini-3.8-live",
+        config: {
+          responseModalities: [Modality.AUDIO],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName },
+            },
+          },
+          inputAudioTranscription: {},
+          outputAudioTranscription: {},
+          systemInstruction: buildOracleSystemInstruction(initialContext),
+        },
+        callbacks: {
+          onopen: () => {
+            safeSend({ type: "ready", voiceName });
+          },
+          onmessage: (message: LiveServerMessage) => {
+            const parts = message.serverContent?.modelTurn?.parts ?? [];
+            for (const part of parts) {
+              if (part.inlineData?.data) {
+                safeSend({
+                  type: "audio",
+                  audio: part.inlineData.data,
+                });
+              }
+            }
+
+            const outText = message.serverContent?.outputTranscription?.text;
+            if (outText) {
+              safeSend({
+                type: "outputTranscription",
+                text: outText,
+              });
+            }
+
+            const inText = message.serverContent?.inputTranscription?.text;
+            if (inText) {
+              safeSend({
+                type: "inputTranscription",
+                text: inText,
+              });
+            }
+
+            if (message.serverContent?.interrupted) {
+              safeSend({ type: "interrupted", interrupted: true });
+            }
+
+            if (message.serverContent?.turnComplete) {
+              safeSend({ type: "turnComplete" });
+            }
+          },
+          onerror: (err: unknown) => {
+            const msg =
+              err instanceof Error
+                ? err.message
+                : "Incidencia en el canal de voz con el Oráculo.";
+            console.error("[/api/oracle-live] Gemini Live error:", msg);
+            safeSend({ type: "error", message: msg });
+          },
+          onclose: () => {
+            if (!closed) {
+              closed = true;
+              if (clientWs.readyState === WebSocket.OPEN) {
+                clientWs.close();
+              }
+            }
+          },
+        },
+      });
+
+      sessionPromise.catch((err: unknown) => {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "No fue posible abrir la sesión en vivo con el Oráculo.";
+        console.error("[/api/oracle-live] Connect error:", msg);
+        safeSend({ type: "error", message: msg });
+        if (clientWs.readyState === WebSocket.OPEN) {
+          clientWs.close();
+        }
+      });
+
+      clientWs.on("message", (raw) => {
+        let parsed: {
+          type?: string;
+          audio?: string;
+          text?: string;
+        };
+        try {
+          parsed = JSON.parse(raw.toString());
+        } catch {
+          return;
+        }
+
+        sessionPromise
+          .then((session) => {
+            if (closed) return;
+            if (parsed.audio) {
+              session.sendRealtimeInput({
+                audio: {
+                  data: parsed.audio,
+                  mimeType: "audio/pcm;rate=16000",
+                },
+              });
+            } else if (parsed.type === "text" && parsed.text?.trim()) {
+              session.sendRealtimeInput({
+                text: parsed.text.trim(),
+              });
+            }
+          })
+          .catch(() => {
+            // La promesa de sesión ya notifica errores arriba
+          });
+      });
+
+      clientWs.on("close", () => {
+        closed = true;
+        sessionPromise
+          .then((session) => {
+            try {
+              session.close();
+            } catch {
+              // ignore close errors
+            }
+          })
+          .catch(() => {});
+      });
+
+      clientWs.on("error", () => {
+        closed = true;
+        sessionPromise
+          .then((session) => {
+            try {
+              session.close();
+            } catch {
+              // ignore
+            }
+          })
+          .catch(() => {});
+      });
+    }
+  );
+
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, "dist");
+    app.use(
+      "/assets",
+      express.static(path.join(distPath, "assets"), {
+        maxAge: "365d",
+        immutable: true,
+      })
+    );
+    app.use(express.static(distPath, { maxAge: "1h" }));
+    app.use((_req, res) => {
+      res.sendFile(path.join(distPath, "index.html"));
+    });
+  }
+
+  httpServer.listen(PORT, "0.0.0.0", () => {
+    console.log(`Arcana server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error("Failed to start Arcana server:", err);
+  process.exit(1);
+});

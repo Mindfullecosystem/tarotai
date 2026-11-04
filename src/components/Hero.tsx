@@ -1,137 +1,297 @@
-import CardBack from "./CardBack";
+import { useMemo, useState } from "react";
+import { BookOpen, Gamepad2, Mic, Sparkles } from "lucide-react";
+import { useCustomDeck } from "../context/CustomDeckContext";
+import CardFace from "./CardFace";
+import MoonPhase, { moonPhase } from "./MoonPhase";
 
-const TABLE_IMG = "https://image.qwenlm.ai/generated-images/6f5d0a77-9eac-48b9-8573-ee5f89586e66/_result.png";
+const HERO_SHOWCASE_IDS = [
+  "major-0",
+  "copas-C",
+  "major-VIII",
+  "oros-A",
+  "major-XVIII",
+];
 
-const FAN = Array.from({ length: 9 }, (_, i) => i - 4); // -4..4
+const DESKTOP_TRANSFORMS = [
+  "-rotate-12 translate-y-7 -translate-x-28",
+  "-rotate-6 translate-y-2.5 -translate-x-14",
+  "rotate-0 -translate-y-2 translate-x-0 z-20",
+  "rotate-6 translate-y-2.5 translate-x-14",
+  "rotate-12 translate-y-7 translate-x-28",
+];
 
 export default function Hero() {
+  const {
+    resolvedDeck,
+    openGame,
+    openVoiceOracle,
+    focusCardInCodex,
+    customizedCount,
+  } = useCustomDeck();
+  const [activeCardId, setActiveCardId] = useState<string>("major-VIII");
+
+  const { name: lunarName } = moonPhase();
+  const todayLabel = new Date().toLocaleDateString("es-ES", {
+    day: "numeric",
+    month: "long",
+  });
+
+  const showcaseCards = useMemo(
+    () =>
+      HERO_SHOWCASE_IDS.map(
+        (id) => resolvedDeck.find((c) => c.id === id) ?? resolvedDeck[0]
+      ),
+    [resolvedDeck]
+  );
+
+  const activeCard = useMemo(
+    () =>
+      showcaseCards.find((c) => c.id === activeCardId) ?? showcaseCards[2],
+    [activeCardId, showcaseCards]
+  );
+
   return (
-    <section id="inicio" className="relative flex min-h-screen flex-col overflow-hidden">
-      {/* fondo: la mesa ritual (con fondo diseñado por si la imagen no carga) */}
-      <div className="absolute inset-0 bg-night-900">
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(1100px 620px at 78% 30%, rgba(217,179,108,0.16), transparent 60%), radial-gradient(900px 700px at 15% 85%, rgba(111,95,146,0.30), transparent 62%), radial-gradient(600px 420px at 85% 88%, rgba(201,138,150,0.12), transparent 60%), linear-gradient(160deg, #171027 0%, #100a1c 55%, #0b0713 100%)",
-          }}
-        />
-        <svg viewBox="0 0 24 24" className="absolute right-[6%] top-[16%] h-40 w-40 text-gold-500/14 md:h-64 md:w-64" aria-hidden="true">
-          <path d="M12 1l2.8 8.2L23 12l-8.2 2.8L12 23l-2.8-8.2L1 12l8.2-2.8z" fill="currentColor" />
+    <section
+      id="inicio"
+      className="relative flex min-h-[calc(100svh-3.5rem)] flex-col justify-center overflow-hidden pt-16 pb-12 sm:pt-24 lg:min-h-screen lg:pb-16"
+    >
+      {/* Atmósfera nocturna + geometría sagrada sutil */}
+      <div className="pointer-events-none absolute inset-0 bg-night-950">
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_80%_60%_at_75%_30%,rgba(217,179,108,0.15),transparent_65%),radial-gradient(ellipse_70%_55%_at_18%_82%,rgba(111,95,146,0.24),transparent_65%),linear-gradient(165deg,#171027_0%,#100a1c_55%,#0b0713_100%)]" />
+        <svg
+          viewBox="0 0 400 400"
+          className="spin-slow absolute -right-24 top-12 h-80 w-80 text-gold-500/10 sm:right-6 sm:h-[460px] sm:w-[460px]"
+          aria-hidden="true"
+        >
+          <circle
+            cx="200"
+            cy="200"
+            r="182"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1"
+            strokeDasharray="4 6"
+          />
+          <circle
+            cx="200"
+            cy="200"
+            r="142"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="0.9"
+          />
+          <polygon
+            points="200,26 350,286 50,286"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="0.9"
+          />
+          <polygon
+            points="200,374 350,114 50,114"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="0.9"
+          />
         </svg>
-        <img
-          src={TABLE_IMG}
-          alt=""
-          className="slow-zoom h-full w-full object-cover"
-          onError={(e) => { e.currentTarget.style.display = "none"; }}
-        />
-        <div className="absolute inset-0 bg-gradient-to-r from-night-950 via-night-950/78 to-night-950/30" />
-        <div className="absolute inset-0 bg-gradient-to-t from-night-950 via-transparent to-night-950/70" />
+        <div className="absolute inset-0 bg-gradient-to-t from-night-950 via-transparent to-night-950/60" />
       </div>
 
-      {/* chispas doradas */}
-      {[
-        [8, 24], [16, 60], [30, 18], [42, 40], [55, 14], [64, 55], [75, 26], [86, 48], [92, 20], [22, 78],
-      ].map(([x, y], i) => (
-        <svg key={i} viewBox="0 0 24 24" className="twinkle pointer-events-none absolute h-2.5 w-2.5 text-gold-300" style={{ left: `${x}%`, top: `${y}%`, "--tw-dur": `${2.4 + (i % 4)}s`, "--tw-delay": `${i * 0.5}s` } as React.CSSProperties} aria-hidden="true">
-          <path d="M12 2l2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2z" fill="currentColor" />
-        </svg>
-      ))}
-
-      <div className="relative z-10 mx-auto flex w-full max-w-7xl flex-1 flex-col justify-end px-5 pt-28 md:px-8 lg:justify-center">
-        <div className="grid items-end gap-10 lg:grid-cols-[1.05fr_1fr] lg:items-center">
-          {/* bloque editorial */}
-          <div className="pb-4 lg:pb-0">
-            <p className="mask-line mb-5 flex items-center gap-3">
-              <span style={{ "--ml-delay": "150ms" } as React.CSSProperties}>
-                <span className="inline-flex items-center gap-3 font-display text-[11px] font-semibold uppercase tracking-[0.42em] text-gold-400">
-                  <span className="h-px w-10 bg-gold-500" /> El oráculo interactivo
-                </span>
+      <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:gap-12">
+          {/* Columna editorial orientada a quien consulta */}
+          <div className="min-w-0">
+            <div className="mb-4 flex flex-wrap items-center gap-2 text-sm italic text-gold-300">
+              <MoonPhase size={16} />
+              <span>{lunarName}</span>
+              <span aria-hidden="true" className="text-plum-400">
+                ·
               </span>
-            </p>
-
-            <h1 className="font-display font-black leading-[0.95] text-ivory">
-              <span className="mask-line text-[clamp(3.2rem,9vw,7.5rem)] tracking-[0.04em]">
-                <span style={{ "--ml-delay": "300ms" } as React.CSSProperties}>ARCANA</span>
+              <span className="text-parch">{todayLabel}</span>
+              <span aria-hidden="true" className="text-plum-400">
+                ·
               </span>
-              <span className="mask-line mt-2 text-[clamp(1.4rem,3.2vw,2.6rem)] font-medium tracking-[0.12em] text-gold-300">
-                <span style={{ "--ml-delay": "480ms" } as React.CSSProperties}>el lenguaje de las estrellas</span>
-              </span>
-            </h1>
-
-            <p className="mt-6 max-w-md text-xl italic leading-relaxed text-parch md:text-2xl">
-              Setenta y ocho cartas, un espejo del alma. Baraja, pregunta y deja que el mazo responda — o reserva una lectura guiada.
-            </p>
-
-            <div className="mt-8 flex flex-wrap items-center gap-4">
-              <a href="#tirada" className="group relative inline-flex items-center gap-3 overflow-hidden rounded-full bg-gold-500 px-7 py-3.5 font-display text-[12px] font-bold uppercase tracking-[0.22em] text-night-950 transition-transform duration-300 hover:scale-[1.03] active:scale-95">
-                <span className="absolute inset-0 -translate-x-full bg-gradient-to-r from-transparent via-white/40 to-transparent transition-transform duration-700 group-hover:translate-x-full" />
-                Comenzar la tirada
-                <svg viewBox="0 0 24 24" className="h-4 w-4 transition-transform duration-300 group-hover:rotate-90" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true"><path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z" /></svg>
-              </a>
-              <a href="#mazo" className="inline-flex items-center gap-2 rounded-full border border-gold-600/50 px-6 py-3.5 font-display text-[12px] font-semibold uppercase tracking-[0.22em] text-gold-300 transition-colors hover:border-gold-400 hover:text-gold-200">
-                Explorar las 78
-              </a>
+              <span>Mazo de autor «Aguas y Raíces»</span>
             </div>
 
-            <p className="mt-7 font-display text-[11px] uppercase tracking-[0.3em] text-plum-300">
-              22 arcanos mayores <span className="mx-2 text-gold-500">✳</span> 56 arcanos menores <span className="mx-2 text-gold-500">✳</span> 4 elementos
+            <h1 className="max-w-2xl font-display text-[clamp(2.35rem,4.5vw,3.9rem)] font-bold leading-[1.06] text-ivory [text-wrap:balance]">
+              Un oráculo vivo para escuchar lo que ya intuyes
+            </h1>
+
+            <p className="mt-5 max-w-xl text-lg italic leading-relaxed text-parch sm:text-xl">
+              Realiza tu lectura con la colección ilustrada de{" "}
+              <strong className="not-italic text-gold-300">
+                Arcanos Mayores
+              </strong>
+              , <strong className="not-italic text-gold-300">Aguas</strong> y{" "}
+              <strong className="not-italic text-gold-300">Raíces</strong>,
+              conversa a viva voz con el Oráculo o camina por el Santuario 3D
+              para elegir tus cartas.
             </p>
 
-            {/* mini-abanico en móvil */}
-            <div className="mt-10 flex justify-center lg:hidden">
-              {[-12, -6, 0, 6, 12].map((rot, i) => (
-                <div
-                  key={i}
-                  className="deal-in -mx-6 w-20 first:ml-0 last:mr-0"
-                  style={{ zIndex: 10 + i, "--di-delay": `${450 + i * 80}ms`, "--di-rot": `${rot}deg` } as React.CSSProperties}
-                >
-                  <div className="rotate-[var(--rot)]" style={{ "--rot": `${rot}deg` } as React.CSSProperties}>
-                    <CardBack className="w-full drop-shadow-[0_10px_18px_rgba(0,0,0,0.5)]" />
-                  </div>
-                </div>
-              ))}
+            {/* Un único CTA primario dominante + puertas sensoriales secundarias */}
+            <div className="mt-7 grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-center">
+              <a
+                href="#tirada"
+                className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2.5 whitespace-nowrap rounded-xl bg-gold-500 px-6 py-3 font-display text-xs font-bold tracking-[0.16em] text-night-950 shadow-[0_12px_32px_rgba(217,179,108,0.26)] transition-transform duration-200 hover:bg-gold-400 active:scale-95"
+              >
+                <Sparkles className="h-4 w-4" />
+                Hacer mi tirada ahora
+              </a>
+
+              <button
+                type="button"
+                onClick={() =>
+                  openVoiceOracle({
+                    title: "Diálogo en vivo con el Oráculo",
+                    singleCard: activeCard,
+                  })
+                }
+                className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-gold-500/55 bg-night-900/85 px-5 py-3 font-display text-xs font-semibold tracking-[0.14em] text-gold-200 transition-colors hover:border-gold-300 hover:text-ivory active:scale-95"
+              >
+                <Mic className="h-4 w-4 text-gold-400" />
+                Hablar con el Oráculo
+              </button>
+
+              <button
+                type="button"
+                onClick={openGame}
+                className="inline-flex min-h-[48px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-gold-700/55 bg-night-900/65 px-5 py-3 font-display text-xs font-semibold tracking-[0.14em] text-parch transition-colors hover:border-gold-400 hover:text-gold-200 active:scale-95"
+              >
+                <Gamepad2 className="h-4 w-4 text-gold-400" />
+                Entrar al Santuario 3D
+              </button>
+            </div>
+
+            {/* Metadatos limpios sin cápsulas ni jerga técnica */}
+            <div className="mt-7 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-gold-700/25 pt-4 text-sm italic text-plum-300">
+              <span>{customizedCount} láminas ilustradas de autor</span>
+              <span aria-hidden="true">·</span>
+              <span>5 tipos de tirada</span>
+              <span aria-hidden="true">·</span>
+              <a
+                href="#diario"
+                className="text-gold-300 underline decoration-gold-600/50 underline-offset-4 transition-colors hover:text-gold-200"
+              >
+                Diario Lunar personal
+              </a>
+              <span aria-hidden="true">·</span>
+              <a
+                href="#reserva"
+                className="text-parch underline decoration-gold-700/50 underline-offset-4 transition-colors hover:text-gold-300"
+              >
+                Sesiones privadas con Elena
+              </a>
             </div>
           </div>
 
-          {/* abanico de dorsos */}
-          <div className="relative hidden h-[380px] select-none items-end justify-center pb-4 lg:flex">
-            {FAN.map((offset, i) => {
-              const rot = offset * 9;
-              const drop = Math.abs(offset) * Math.abs(offset) * 7;
-              return (
-                <div
-                  key={i}
-                  className="deal-in absolute bottom-6 w-[150px]"
-                  style={{ zIndex: 10 + i, "--di-delay": `${500 + i * 90}ms`, "--di-rot": `${rot}deg` } as React.CSSProperties}
-                >
-                  <div
-                    className="group cursor-pointer rotate-[var(--rot)] translate-y-[var(--drop)] transition-all duration-500 ease-out hover:z-30 hover:rotate-0 hover:-translate-y-10"
-                    style={{ "--rot": `${rot}deg`, "--drop": `${drop}px`, transformOrigin: "50% 130%" } as React.CSSProperties}
-                    title="Una carta espera"
+          {/* Escaparate interactivo del mazo de autor */}
+          <div className="flex min-w-0 w-full flex-col items-center">
+            {/* Abanico interactivo en escritorio */}
+            <div className="relative hidden h-[390px] w-full items-center justify-center select-none lg:flex">
+              {showcaseCards.map((card, idx) => {
+                const isSelected = card.id === activeCard.id;
+                return (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => setActiveCardId(card.id)}
+                    className={`group absolute w-[168px] cursor-pointer transition-all duration-300 ease-out ${
+                      DESKTOP_TRANSFORMS[idx]
+                    } ${
+                      isSelected
+                        ? "z-30 !-translate-y-7 scale-105"
+                        : "hover:z-30 hover:-translate-y-6 hover:scale-105"
+                    }`}
+                    aria-label={`Contemplar carta ${card.name}`}
                   >
-                    <CardBack className="w-full drop-shadow-[0_18px_30px_rgba(0,0,0,0.55)] transition-all duration-500 group-hover:drop-shadow-[0_24px_40px_rgba(217,179,108,0.28)]" />
-                  </div>
+                    <CardFace
+                      card={card}
+                      priority={isSelected}
+                      className={`aspect-[2/3] w-full rounded-xl transition-shadow duration-300 ${
+                        isSelected
+                          ? "shadow-[0_24px_50px_rgba(217,179,108,0.36)] ring-2 ring-gold-400"
+                          : "shadow-[0_18px_34px_rgba(0,0,0,0.65)]"
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Carrusel táctil horizontal en móvil y tablet */}
+            <div className="w-full lg:hidden">
+              <div className="no-scrollbar -mx-4 flex snap-x snap-mandatory gap-3.5 overflow-x-auto px-4 pb-3 pt-1">
+                {showcaseCards.map((card) => {
+                  const isSelected = card.id === activeCard.id;
+                  return (
+                    <button
+                      key={card.id}
+                      type="button"
+                      onClick={() => setActiveCardId(card.id)}
+                      className={`w-[136px] shrink-0 snap-center text-left transition-transform duration-200 sm:w-[156px] ${
+                        isSelected ? "scale-[1.02]" : "opacity-85"
+                      }`}
+                    >
+                      <CardFace
+                        card={card}
+                        priority={isSelected}
+                        className={`aspect-[2/3] w-full rounded-xl ${
+                          isSelected
+                            ? "shadow-[0_14px_30px_rgba(217,179,108,0.32)] ring-2 ring-gold-400"
+                            : "shadow-[0_10px_22px_rgba(0,0,0,0.55)]"
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Ficha contemplativa de la lámina activa (pensada para el consultante) */}
+            <div className="mt-2 w-full max-w-md rounded-xl border border-gold-700/40 bg-night-900/85 p-4 backdrop-blur-md">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs italic text-gold-400">
+                    Arcano en contemplación · {activeCard.upright.slice(0, 2).join(" · ")}
+                  </p>
+                  <p className="truncate font-display text-lg font-bold text-ivory">
+                    {activeCard.name}
+                  </p>
                 </div>
-              );
-            })}
-            <p className="absolute -bottom-1 left-1/2 -translate-x-1/2 whitespace-nowrap font-display text-[10px] uppercase tracking-[0.35em] text-plum-300">
-              el mazo te siente — pasa el cursor
-            </p>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      focusCardInCodex(activeCard.id);
+                      document
+                        .getElementById("mazo")
+                        ?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                    className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-gold-600/50 px-3 py-1.5 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                  >
+                    <BookOpen className="h-3.5 w-3.5" />
+                    Simbolismo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openVoiceOracle({
+                        title: `Voz sobre ${activeCard.name}`,
+                        singleCard: activeCard,
+                      })
+                    }
+                    className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-gold-500/20 px-3 py-1.5 font-display text-xs font-bold tracking-wider text-gold-200 transition-colors hover:bg-gold-500 hover:text-night-950"
+                  >
+                    <Mic className="h-3.5 w-3.5" />
+                    Escuchar
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
-
-      {/* indicación de descenso */}
-      <a href="#dia" className="group absolute bottom-6 left-6 z-10 hidden items-center gap-3 md:flex" aria-label="Bajar a la carta del día">
-        <span className="relative block h-14 w-px overflow-hidden bg-gold-700/50">
-          <span className="absolute left-0 top-0 h-4 w-px bg-gold-300" style={{ animation: "cueDrop 2.2s ease-in-out infinite" }} />
-        </span>
-        <span className="font-display text-[10px] uppercase tracking-[0.3em] text-plum-300 transition-colors group-hover:text-gold-300" style={{ writingMode: "vertical-rl" }}>
-          desciende
-        </span>
-        <style>{`@keyframes cueDrop { 0% { transform: translateY(-16px); opacity: 0 } 30% { opacity: 1 } 100% { transform: translateY(56px); opacity: 0 } }`}</style>
-      </a>
     </section>
   );
 }

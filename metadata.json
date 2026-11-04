@@ -1,0 +1,6 @@
+{
+  "name": "Arcana · Oráculo interactivo de Tarot",
+  "description": "Arcana — oráculo interactivo. Tirada de tres cartas, los 78 arcanos y reserva de lecturas con pago seguro vía SumUp.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

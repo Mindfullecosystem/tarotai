@@ -35,7 +35,18 @@ export default function Starfield() {
       }));
     };
 
+    let hasPaintedOnce = false;
+    let lastPaint = 0;
+
     const paint = (t: number) => {
+      const modalCovering = document.body.style.overflow === "hidden";
+      if (hasPaintedOnce && (document.hidden || modalCovering || t - lastPaint < 200)) {
+        if (!reduced) raf = requestAnimationFrame(paint);
+        return;
+      }
+      hasPaintedOnce = true;
+      lastPaint = t;
+
       ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
       for (const s of stars) {
         const a = reduced ? s.base + s.amp * 0.5 : s.base + s.amp * (0.5 + 0.5 * Math.sin(t * 0.001 * s.speed + s.phase));
@@ -59,7 +70,7 @@ export default function Starfield() {
 
     seed();
     raf = requestAnimationFrame(paint);
-    const onResize = () => { seed(); if (reduced) paint(0); };
+    const onResize = () => { seed(); hasPaintedOnce = false; if (reduced) paint(0); };
     window.addEventListener("resize", onResize);
     return () => { cancelAnimationFrame(raf); window.removeEventListener("resize", onResize); };
   }, []);
