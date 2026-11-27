@@ -26,6 +26,18 @@ import {
   type SpreadCardInput,
   type SpreadSchemaId,
 } from "./src/lib/spreadReading.ts";
+import {
+  isValidScheduleSlot,
+  SCHEDULE_TIMEZONE,
+} from "./src/lib/bookingCalendar.ts";
+import {
+  activatePassInStore,
+  confirmBookingPaymentInStore,
+  createBookingInStore,
+  getBookedSlotsFromStore,
+  getPassStatusFromStore,
+  upsertLeadRecord,
+} from "./src/lib/serverStore.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -76,7 +88,7 @@ const VALID_VOICES = new Set(["Puck", "Charon", "Kore", "Fenrir", "Zephyr"]);
 function buildOracleSystemInstruction(initialContext?: string): string {
   const base = [
     "Eres el Oráculo de Arcana, una voz mística, cálida, poética y profundamente lúcida que guía lecturas interactivas de Tarot en español.",
-    "Conoces los 78 arcanos y muy especialmente el mazo personalizado de quien consulta, donde el palo de Copas renace como «Aguas» (As de Aguas, Dos de Aguas, Tres de Aguas · Alegría, Cuatro de Aguas · Reflexión, Cinco de Aguas · Tránsito, Seis de Aguas · Inocencia, Siete de Aguas · Opciones, Ocho de Aguas · Búsqueda, Nueve de Aguas · Satisfacción, Guardián de Aguas y Exploradora de Aguas) y el palo de Oros renace como «Raíces» (As de Raíces, Dos de Raíces, Tres de Raíces, Cuatro de Raíces, Cinco de Raíces, Seis de Raíces, Ocho de Raíces, Nueve de Raíces, Diez de Raíces, Guardián de Raíces, Explorador de Raíces, Sanadora de Raíces y Sabio de Raíces), enmarcados en entrelazados celtas dorados.",
+    "Conoces los 78 arcanos y muy especialmente el mazo personalizado de quien consulta, ilustrado al 100 % con 86 láminas originales de autor (incluyendo variantes): los 22 Arcanos Mayores completos (de El Loco a El Mundo, incluyendo El Hierofante y La Justicia), el palo de Copas como «Agua» (14 cartas completas de As a Rey de Agua, incluyendo Guardián y Exploradora de Agua), el palo de Bastos como «Fuego» (14 cartas completas de As a Rey de Fuego, incluyendo Reina y Rey de Fuego), el palo de Oros como «Tierra» (14 cartas completas de As a Rey de Tierra) y el palo de Espadas como «Viento» (14 cartas completas de As a Rey de Viento), todos enmarcados en entrelazados celtas dorados.",
     "Habla siempre en español natural, cercano y evocador. Evita respuestas excesivamente largas: conversa con ritmo vivo de diálogo hablado (2 a 5 frases por turno, salvo que te pidan profundizar), haciendo preguntas sutiles que ayuden a la persona a mirarse en el espejo simbólico de las cartas.",
     "Recuerda siempre que el Tarot ilumina caminos e intuiciones, nunca dicta sentencias cerradas.",
   ];
@@ -100,22 +112,115 @@ async function startServer() {
     })
   );
 
-  interface LeadEntry {
-    email: string;
-    name: string;
-    source: string;
-    planId?: string;
-    modality?: string;
-    schedule?: string;
-    topic?: string;
-    shippingAddress?: string;
-    registeredAt: string;
-  }
-
-  const capturedLeads = new Map<string, LeadEntry>();
+  const STORE_FILE = path.resolve(__dirname, ".data/arcana-store.json");
 
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true });
+  });
+
+  /**
+   * GET /api/slots
+   * Devuelve los huecos ya reservados en la agenda de Elena Morales.
+   */
+  app.get("/api/slots", (_req, res) => {
+    const bookedSlots = getBookedSlotsFromStore(STORE_FILE);
+    res.json({
+      bookedSlots,
+      timezone: SCHEDULE_TIMEZONE,
+    });
+  });
+
+  /**
+   * POST /api/bookings
+   * Crea una reserva persistente con código único (ARC-XXXX), bloquea el día y hora elegidos si aplica,
+   * y devuelve el enlace directo para añadir la cita a Google Calendar.
+   */
+  app.post("/api/bookings", (req, res) => {
+    const {
+      planId = "",
+      planName = "",
+      price = 0,
+      email = "",
+      name = "",
+      modality,
+      dateIso,
+      time,
+      topic,
+      shippingAddress,
+    } = (req.body ?? {}) as Record<string, unknown>;
+
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      res.status(400).json({
+        error: "Introduce un correo electrónico válido para registrar tu reserva.",
+      });
+      return;
+    }
+
+    const cleanPlanId = String(planId || "").trim();
+    const cleanPlanName = String(planName || "Reserva en Arcana").trim().slice(0, 120);
+    const numPrice = Number(price);
+    const safePrice = Number.isFinite(numPrice) && numPrice >= 0 ? numPrice : 0;
+
+    const cleanDate = typeof dateIso === "string" ? dateIso.trim() : "";
+    const cleanTime = typeof time === "string" ? time.trim() : "";
+
+    if ((cleanDate || cleanTime) && !isValidScheduleSlot(cleanDate, cleanTime)) {
+      res.status(400).json({
+        error: "Selecciona un día y hora válidos dentro de la agenda disponible.",
+      });
+      return;
+    }
+
+    upsertLeadRecord(STORE_FILE, {
+      email: cleanEmail,
+      name: String(name || ""),
+      source: `checkout-${cleanPlanId || "reserva"}`,
+      planId: cleanPlanId,
+      modality: typeof modality === "string" ? modality : undefined,
+      schedule: cleanDate && cleanTime ? `${cleanDate} ${cleanTime}` : undefined,
+      topic: typeof topic === "string" ? topic : undefined,
+      shippingAddress:
+        typeof shippingAddress === "string" ? shippingAddress : undefined,
+    });
+
+    const result = createBookingInStore(STORE_FILE, {
+      planId: cleanPlanId,
+      planName: cleanPlanName,
+      price: safePrice,
+      email: cleanEmail,
+      name: String(name || ""),
+      modality: typeof modality === "string" ? modality : undefined,
+      dateIso: cleanDate || undefined,
+      time: cleanTime || undefined,
+      topic: typeof topic === "string" ? topic : undefined,
+      shippingAddress:
+        typeof shippingAddress === "string" ? shippingAddress : undefined,
+    });
+
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      booking: result.booking,
+    });
+  });
+
+  /**
+   * POST /api/bookings/confirm
+   * Marca una reserva como confirmada cuando la persona vuelve tras abonar en SumUp.
+   */
+  app.post("/api/bookings/confirm", (req, res) => {
+    const { bookingCode = "" } = (req.body ?? {}) as Record<string, unknown>;
+    const updated = confirmBookingPaymentInStore(STORE_FILE, String(bookingCode));
+    if (!updated) {
+      res.status(404).json({ error: "No encontramos esa referencia de reserva." });
+      return;
+    }
+    res.json({ ok: true, booking: updated });
   });
 
   /**
@@ -142,33 +247,80 @@ async function startServer() {
       return;
     }
 
-    const registeredAt = new Date().toISOString();
-    const existing = capturedLeads.get(cleanEmail);
-    const record: LeadEntry = {
+    const { record, totalMembers } = upsertLeadRecord(STORE_FILE, {
       email: cleanEmail,
-      name: String(name || existing?.name || "").trim().slice(0, 120),
-      source: String(source || "lunar-circle").trim().slice(0, 64),
-      planId: planId ? String(planId).slice(0, 64) : existing?.planId,
-      modality: modality ? String(modality).slice(0, 80) : existing?.modality,
-      schedule: schedule ? String(schedule).slice(0, 80) : existing?.schedule,
-      topic: topic ? String(topic).slice(0, 400) : existing?.topic,
-      shippingAddress: shippingAddress
-        ? String(shippingAddress).slice(0, 300)
-        : existing?.shippingAddress,
-      registeredAt,
-    };
-
-    if (capturedLeads.size >= 500 && !capturedLeads.has(cleanEmail)) {
-      const oldestKey = capturedLeads.keys().next().value;
-      if (oldestKey) capturedLeads.delete(oldestKey);
-    }
-    capturedLeads.set(cleanEmail, record);
+      name: String(name || ""),
+      source: String(source || "lunar-circle"),
+      planId: planId ? String(planId) : undefined,
+      modality: modality ? String(modality) : undefined,
+      schedule: schedule ? String(schedule) : undefined,
+      topic: topic ? String(topic) : undefined,
+      shippingAddress: shippingAddress ? String(shippingAddress) : undefined,
+    });
 
     res.json({
       ok: true,
+      email: record.email,
+      registeredAt: record.registeredAt,
+      totalMembers,
+    });
+  });
+
+  /**
+   * POST /api/pass/activate
+   * Registra un Pase Digital «Círculo Lunar» vinculado a un correo para poder recuperarlo entre dispositivos.
+   */
+  app.post("/api/pass/activate", (req, res) => {
+    const {
+      email = "",
+      name = "",
+      durationDays = 30,
+    } = (req.body ?? {}) as Record<string, unknown>;
+
+    const cleanEmail = String(email || "").trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      res.status(400).json({
+        error: "Introduce un correo electrónico válido para vincular tu Pase.",
+      });
+      return;
+    }
+
+    const record = activatePassInStore(STORE_FILE, {
       email: cleanEmail,
-      registeredAt,
-      totalMembers: capturedLeads.size,
+      name: String(name || ""),
+      durationDays: Number(durationDays),
+    });
+
+    res.json({
+      ok: true,
+      active: true,
+      ...record,
+    });
+  });
+
+  /**
+   * GET /api/pass/status?email=...
+   * Recupera la vigencia del Pase Digital «Círculo Lunar» a partir del correo electrónico.
+   */
+  app.get("/api/pass/status", (req, res) => {
+    const rawEmail = typeof req.query.email === "string" ? req.query.email : "";
+    const cleanEmail = rawEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+      res.status(400).json({
+        error: "Introduce un correo electrónico válido para comprobar tu Pase.",
+      });
+      return;
+    }
+
+    const status = getPassStatusFromStore(STORE_FILE, cleanEmail);
+    if (!status.active || !status.record) {
+      res.json({ active: false, email: cleanEmail });
+      return;
+    }
+
+    res.json({
+      active: true,
+      ...status.record,
     });
   });
 
@@ -246,7 +398,7 @@ async function startServer() {
         `Cartas extraídas previamente por la persona:\n${cardsContext}`,
         "",
         "Redacta un horóscopo diario breve, lúcido, cálido y personalizado en español peninsular/neutro.",
-        "Si hay cartas extraídas previamente, menciónalas por su nombre exacto (respetando nombres personalizados como Aguas o Raíces) y entrelaza su simbolismo al derecho o invertido con el clima astrológico de hoy.",
+        "Si hay cartas extraídas previamente, menciónalas por su nombre exacto (respetando nombres personalizados como Agua, Fuego, Tierra o Viento) y entrelaza su simbolismo al derecho o invertido con el clima astrológico de hoy.",
         "Evita fatalismos o sentencias cerradas; ofrece orientación reflexiva y práctica.",
       ].join("\n");
 
@@ -291,39 +443,34 @@ async function startServer() {
       let response;
       try {
         response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: "gemini-4-hydrogen",
           contents: prompt,
           config: {
             ...sharedConfig,
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            abortSignal: AbortSignal.timeout(3500),
           },
         });
-      } catch (primaryErr) {
-        const errText =
-          primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-        const isTransientOverload =
-          errText.includes("503") ||
-          errText.includes("429") ||
-          errText.includes("UNAVAILABLE") ||
-          errText.includes("RESOURCE_EXHAUSTED");
-        if (!isTransientOverload) {
-          throw primaryErr;
+      } catch {
+        try {
+          response = await ai.models.generateContent({
+            model: "gemini-3.1-flash-lite",
+            contents: prompt,
+            config: {
+              ...sharedConfig,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              abortSignal: AbortSignal.timeout(3000),
+            },
+          });
+        } catch {
+          res.json(baseline);
+          return;
         }
-        response = await ai.models.generateContent({
-          model: "gemini-3.1-flash-lite",
-          contents: prompt,
-          config: {
-            ...sharedConfig,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          },
-        });
       }
 
       const rawJson = response.text?.trim();
       if (!rawJson) {
-        res.status(502).json({
-          error: "El oráculo astral no devolvió lectura en este intento.",
-        });
+        res.json(baseline);
         return;
       }
 
@@ -347,7 +494,25 @@ async function startServer() {
       });
     } catch (err) {
       const message = formatUpstreamGeminiError(err);
-      console.error("[/api/daily-horizon] Error:", message);
+      console.error("[/api/daily-horizon] Fallback:", message);
+      try {
+        const { dateIso = "", zodiacSignId = "auto" } = (req.body ?? {}) as {
+          dateIso?: string;
+          zodiacSignId?: ZodiacSignId | "auto";
+        };
+        if (/^\d{4}-\d{2}-\d{2}$/.test(dateIso.trim())) {
+          res.json(
+            composeDeterministicDailyHorizon({
+              dateIso: dateIso.trim(),
+              zodiacSignId,
+              pulledCards: [],
+            })
+          );
+          return;
+        }
+      } catch {
+        // fall through to 502 only if request could not compose baseline
+      }
       res.status(502).json({ error: message });
     }
   });
@@ -358,6 +523,8 @@ async function startServer() {
    * y relacionando entre sí las cartas extraídas y su alquimia elemental.
    */
   app.post("/api/spread-reading", async (req, res) => {
+    let fallbackBaseline: ReturnType<typeof composeDeterministicSpreadReading> | null =
+      null;
     try {
       const {
         spreadId = "tiempo",
@@ -396,6 +563,7 @@ async function startServer() {
         question: String(question || ""),
         cards: safeCards,
       });
+      fallbackBaseline = baseline;
 
       if (!process.env.GEMINI_API_KEY) {
         res.json(baseline);
@@ -421,7 +589,7 @@ async function startServer() {
         `Cartas en la mesa:\n${cardsBlock}`,
         "",
         "Interpreta la tirada respondiendo de verdad a la pregunta planteada y explicando cómo dialogan las cartas entre sí según sus posiciones (evita limitarte a definir cada carta por separado).",
-        "Respeta los nombres propios del mazo de autor (como Aguas y Raíces).",
+        "Respeta los nombres propios del mazo de autor (como Agua, Fuego, Tierra y Viento).",
       ].join("\n");
 
       const sharedConfig = {
@@ -450,12 +618,12 @@ async function startServer() {
       let response;
       try {
         response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: "gemini-4-hydrogen",
           contents: prompt,
           config: {
             ...sharedConfig,
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            abortSignal: AbortSignal.timeout(5500),
+            abortSignal: AbortSignal.timeout(3500),
           },
         });
       } catch {
@@ -466,7 +634,7 @@ async function startServer() {
             config: {
               ...sharedConfig,
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-              abortSignal: AbortSignal.timeout(4500),
+              abortSignal: AbortSignal.timeout(3000),
             },
           });
         } catch {
@@ -492,7 +660,11 @@ async function startServer() {
       });
     } catch (err) {
       const message = formatUpstreamGeminiError(err);
-      console.error("[/api/spread-reading] Error:", message);
+      console.error("[/api/spread-reading] Fallback:", message);
+      if (fallbackBaseline) {
+        res.json(fallbackBaseline);
+        return;
+      }
       res.status(502).json({ error: message });
     }
   });
@@ -576,29 +748,15 @@ async function startServer() {
       let response;
       try {
         response = await ai.models.generateContent({
-          model: "gemini-3.8-flash",
+          model: "gemini-4-hydrogen",
           contents: prompt,
           config: {
             systemInstruction,
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            abortSignal: AbortSignal.timeout(4500),
+            abortSignal: AbortSignal.timeout(3500),
           },
         });
-      } catch (primaryErr) {
-        const errText =
-          primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-        const errName =
-          primaryErr instanceof Error ? primaryErr.name : "";
-        const isTransient =
-          errName === "TimeoutError" ||
-          errName === "AbortError" ||
-          errText.includes("503") ||
-          errText.includes("429") ||
-          errText.includes("UNAVAILABLE") ||
-          errText.includes("RESOURCE_EXHAUSTED");
-        if (!isTransient) {
-          throw primaryErr;
-        }
+      } catch {
         try {
           response = await ai.models.generateContent({
             model: "gemini-3.1-flash-lite",
@@ -606,7 +764,7 @@ async function startServer() {
             config: {
               systemInstruction,
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-              abortSignal: AbortSignal.timeout(4500),
+              abortSignal: AbortSignal.timeout(3000),
             },
           });
         } catch {
@@ -643,8 +801,17 @@ async function startServer() {
       });
     } catch (err) {
       const message = formatUpstreamGeminiError(err);
-      console.error("[/api/oracle-turn] Error:", message);
-      res.status(502).json({ error: message });
+      console.error("[/api/oracle-turn] Fallback:", message);
+      const trimmedMessage = String(req.body?.userMessage ?? "").trim();
+      res.json({
+        reply: composeDeterministicOracleReply({
+          userMessage: trimmedMessage || "consulta abierta",
+          contextSummary: String(req.body?.contextSummary ?? ""),
+          cards: [],
+          priorTurnCount: 0,
+        }),
+        source: "local-sanctuary",
+      });
     }
   });
 

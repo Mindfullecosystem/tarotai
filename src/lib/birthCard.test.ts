@@ -4,6 +4,8 @@ import {
   calculateSoulNumber,
   calculateTarotBirthProfile,
   getZodiacSignFromDate,
+  isValidCalendarDate,
+  parseIsoBirthDate,
   reduceTarotNumber,
 } from "./birthCard";
 
@@ -38,4 +40,25 @@ test("calculateTarotBirthProfile generates complete profile with cards and mantr
   assert.equal(profile.zodiacSign.name, "Cáncer");
   assert.ok(profile.anchorMantra.includes("Construyo"));
   assert.ok(profile.esotericSummary.includes("Soberano"));
+
+  const mundo = calculateTarotBirthProfile(3, 3, 1950);
+  assert.equal(mundo.primaryNumber, 21);
+  assert.ok(mundo.anchorMantra.includes("Danzo en armonía"));
 });
+
+test("isValidCalendarDate and parseIsoBirthDate validate leap years and reject impossible dates", () => {
+  assert.equal(isValidCalendarDate(29, 2, 2020), true);
+  assert.equal(isValidCalendarDate(29, 2, 2021), false);
+  assert.equal(isValidCalendarDate(31, 2, 2020), false);
+  assert.equal(isValidCalendarDate(31, 4, 2024), false);
+
+  assert.deepEqual(parseIsoBirthDate("1994-06-21"), {
+    day: 21,
+    month: 6,
+    year: 1994,
+  });
+  assert.equal(parseIsoBirthDate("2021-02-29"), null);
+  assert.equal(parseIsoBirthDate("2020-02-31"), null);
+  assert.equal(parseIsoBirthDate("not-a-date"), null);
+});
+

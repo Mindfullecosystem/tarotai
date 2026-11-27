@@ -10,16 +10,36 @@ export default function Reveal({ children, delay = 0, className = "", as: Tag = 
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const revealNow = () => {
       el.classList.add("is-visible");
+    };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      revealNow();
+      return;
+    }
+    const rect = el.getBoundingClientRect();
+    if (rect.top <= window.innerHeight * 1.15) {
+      revealNow();
       return;
     }
     const obs = new IntersectionObserver(
-      (entries) => entries.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("is-visible"); obs.unobserve(e.target); } }),
-      { threshold: 0.12, rootMargin: "0px 0px -8% 0px" }
+      (entries) => {
+        for (const e of entries) {
+          if (e.isIntersecting || e.boundingClientRect.top <= window.innerHeight * 1.15) {
+            revealNow();
+            obs.disconnect();
+            break;
+          }
+        }
+      },
+      { threshold: 0.01, rootMargin: "0px 0px 160px 0px" }
     );
     obs.observe(el);
-    return () => obs.disconnect();
+    const failsafeTimer = window.setTimeout(revealNow, 650);
+    return () => {
+      obs.disconnect();
+      window.clearTimeout(failsafeTimer);
+    };
   }, []);
 
   const style = { "--rv-delay": `${delay}ms` } as CSSProperties;

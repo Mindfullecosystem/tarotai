@@ -175,8 +175,8 @@ export interface DailyHorizonReading {
   source: "oracle-ai" | "celestial-ephemeris";
 }
 
-const SYNODIC_DAYS = 29.53058867;
-const KNOWN_NEW_MOON_UTC = Date.UTC(2000, 0, 6, 18, 14);
+export const SYNODIC_DAYS = 29.53058867;
+export const KNOWN_NEW_MOON_UTC = Date.UTC(2000, 0, 6, 18, 14);
 
 export function parseLocalIsoDate(dateIso: string): Date {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso.trim());
@@ -250,6 +250,12 @@ export function computeLunarPhaseInfo(date = new Date()): {
   return { fraction, illuminationPct, name };
 }
 
+export function getLunarPhaseWithArticle(phaseName: string): string {
+  const lower = phaseName.trim().toLowerCase();
+  const article = lower.startsWith("cuarto ") ? "el" : "la";
+  return `${article} ${lower}`;
+}
+
 function normalizeCardLookupName(raw: string): string {
   return raw
     .toLowerCase()
@@ -286,13 +292,28 @@ export function parseSheetCardSlot(
 
   const reversed = /invertid/i.test(trimmed);
 
-  // Coincidencia directa o convirtiendo Aguas <-> Copas y Raíces <-> Oros
-  const altCopas = normalizedTarget.replace(/\bde aguas\b/g, "de copas");
-  const altOros = normalizedTarget.replace(/\bde raices\b/g, "de oros");
+  // Coincidencia directa o convirtiendo Agua/Fuego/Tierra/Viento (y legado Aguas/Fuegos/Luces/Raíces/Vientos) a nombres canónicos
+  const normalizeAlias = (value: string) =>
+    value
+      .replace(/\bla papisa\b/g, "la sacerdotisa")
+      .replace(/\bde aguas?\b/g, "de copas")
+      .replace(/\bde fuegos?\b/g, "de bastos")
+      .replace(/\bde tierr?as?\b/g, "de oros")
+      .replace(/\bde luces\b/g, "de oros")
+      .replace(/\bde raices\b/g, "de oros")
+      .replace(/\bde vientos?\b/g, "de espadas")
+      .replace(/\bpaje de\b/g, "sota de")
+      .replace(/\bguardian de\b/g, "sota de")
+      .replace(/\bcaballero de\b/g, "caballo de")
+      .replace(/\bexploradora? de\b/g, "caballo de")
+      .replace(/\bsanadora de\b/g, "reina de")
+      .replace(/\bsabio de\b/g, "rey de");
+
+  const canonicalTarget = normalizeAlias(normalizedTarget);
 
   const matched = deck.find((c) => {
     const norm = normalizeCardLookupName(c.name);
-    return norm === normalizedTarget || norm === altCopas || norm === altOros;
+    return norm === normalizedTarget || normalizeAlias(norm) === canonicalTarget;
   });
 
   if (!matched) return null;
@@ -530,9 +551,10 @@ export function composeDeterministicDailyHorizon(
   let horoscope = "";
   let cardEcho = "";
 
+  const lunarPhrase = getLunarPhaseWithArticle(lunar.name);
   const signIntro = isPersonalSign
-    ? `Para ${activeSign.name}, bajo el Sol en ${solarSign.name} y la ${lunar.name.toLowerCase()} (${lunar.illuminationPct}% de luz)`
-    : `Con el Sol transitando ${solarSign.name} y la ${lunar.name.toLowerCase()} al ${lunar.illuminationPct}%`;
+    ? `Para ${activeSign.name}, bajo el Sol en ${solarSign.name} y ${lunarPhrase} (${lunar.illuminationPct}% de luz)`
+    : `Con el Sol transitando ${solarSign.name} y ${lunarPhrase} al ${lunar.illuminationPct}%`;
 
   if (cards.length === 0) {
     const headlines = [

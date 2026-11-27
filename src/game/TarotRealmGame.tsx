@@ -2,8 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { Volume2, VolumeX } from "lucide-react";
 import { POSITIONS, shuffle, weaveReading, type DrawnCard, type TarotCardData } from "../data/tarot";
 import { getCardFramingCrop, type CustomCardOverride } from "../data/customCards";
+import { acquireScrollLock } from "../lib/scrollLock";
 import { useCustomDeck } from "../context/CustomDeckContext";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { buildCompletedThreeCardReading } from "../services/readingSheetExportService";
@@ -191,6 +193,7 @@ export default function TarotRealmGame() {
     resolvedDeck,
     getCardArt,
     openVoiceOracle,
+    isVoiceOracleOpen,
   } = useCustomDeck();
   const { requestExportReadingToSheet, upsertSessionReading } = useWorkspace();
 
@@ -204,6 +207,7 @@ export default function TarotRealmGame() {
   const [muted, setMuted] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
   const [touchMode, setTouchMode] = useState(false);
+  const [webglError, setWebglError] = useState(false);
   const [hud, setHud] = useState<HudSnapshot>({
     act: 1,
     essencesInAct: 0,
@@ -279,10 +283,9 @@ export default function TarotRealmGame() {
 
   const completedRitualReading = useMemo(() => {
     if (phase !== "VICTORY" || ritualDrawn.length !== 3) return null;
-    const now = new Date();
     return buildCompletedThreeCardReading({
-      id: `SANT3D-${runSeed}-${now.getTime().toString(36).slice(-4).toUpperCase()}`,
-      completedAt: now,
+      id: `SANT3D-${runSeed}`,
+      completedAt: new Date(),
       drawn: ritualDrawn,
       synthesis: ritualInterpretation,
       question: "Ritual interactivo en el Santuario 3D de los Cuatro Elementos",
@@ -334,37 +337,48 @@ export default function TarotRealmGame() {
   }, [closeGame]);
 
   const startRitualRef = useRef(handleStartRitual);
+  const exitGameRef = useRef(handleExitGame);
   const toggleMuteRef = useRef(handleToggleMute);
   const getCardArtRef = useRef(getCardArt);
   const ritualDrawnRef = useRef(ritualDrawn);
+  const voiceOracleOpenRef = useRef(isVoiceOracleOpen);
+  const resetRunRef = useRef<(() => void) | null>(null);
   startRitualRef.current = handleStartRitual;
+  exitGameRef.current = handleExitGame;
   toggleMuteRef.current = handleToggleMute;
   getCardArtRef.current = getCardArt;
   ritualDrawnRef.current = ritualDrawn;
+  voiceOracleOpenRef.current = isVoiceOracleOpen;
 
-  // Escena Three.js principal
+  // Escena Three.js principal (se crea una sola vez al abrir el Santuario)
   useEffect(() => {
     if (!isGameOpen) return;
     const container = mountRef.current;
     if (!container) return;
 
-    document.body.style.overflow = "hidden";
+    const releaseScroll = acquireScrollLock();
+    setWebglError(false);
 
-    // Renderer + detección de software WebGL
-    const renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: "high-performance",
-    });
+    // Renderer + detección de software WebGL con respaldo seguro
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: "high-performance",
+      });
+    } catch {
+      setWebglError(true);
+      return () => {
+        releaseScroll();
+      };
+    }
     const gl = renderer.getContext();
     const dbg = gl.getExtension("WEBGL_debug_renderer_info");
     const rendererName = dbg
       ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || "")
       : "";
     const isSoftwareGl = /SwiftShader|llvmpipe|Software/i.test(rendererName);
-    const scratchPixel = new Uint8Array(4);
-    const afterDraw = isSoftwareGl
-      ? () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, scratchPixel)
-      : () => {};
+    const afterDraw = () => {};
 
     renderer.setPixelRatio(
       isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2)
@@ -518,12 +532,12 @@ export default function TarotRealmGame() {
     altarGroup.add(altarCoreCrystal);
     scene.add(altarGroup);
 
-    // 4 Santuarios Elementales (Aguas, Raíces, Fuego, Aire — 6 piezas cada uno)
+    // 4 Santuarios Elementales (Agua, Fuego, Tierra, Viento — 6 piezas cada uno)
     const shrineDefs = [
-      { pos: [0, -13.2], color: 0x38bdf8, label: "Aguas" },
-      { pos: [0, 13.2], color: 0x4ade80, label: "Raíces" },
-      { pos: [13.2, 0], color: 0xf59e0b, label: "Fuego" },
-      { pos: [-13.2, 0], color: 0xc084fc, label: "Aire" },
+      { pos: [0, -13.2], color: 0x38bdf8, label: "Agua" },
+      { pos: [0, 13.2], color: 0xf97316, label: "Fuego" },
+      { pos: [13.2, 0], color: 0xfbbf24, label: "Tierra" },
+      { pos: [-13.2, 0], color: 0xc084fc, label: "Viento" },
     ];
     const shrineCrystals: THREE.Mesh[] = [];
     shrineDefs.forEach(({ pos, color }) => {
@@ -694,6 +708,8 @@ export default function TarotRealmGame() {
 
     interface MonolithEntity {
       group: THREE.Group;
+      frontPlane: THREE.Mesh;
+      frontMat: THREE.MeshStandardMaterial;
       beaconMat: THREE.MeshBasicMaterial;
       homePos: THREE.Vector3;
       altarPos: THREE.Vector3;
@@ -733,13 +749,14 @@ export default function TarotRealmGame() {
       );
       frontTextures.push(frontTex);
 
+      const frontMat = new THREE.MeshStandardMaterial({
+        map: frontTex,
+        roughness: 0.32,
+        metalness: 0.08,
+      });
       const frontPlane = new THREE.Mesh(
         new THREE.PlaneGeometry(1.46, 2.22),
-        new THREE.MeshStandardMaterial({
-          map: frontTex,
-          roughness: 0.32,
-          metalness: 0.08,
-        })
+        frontMat
       );
       frontPlane.position.z = 0.045;
       if (drawnItem.reversed) {
@@ -785,6 +802,8 @@ export default function TarotRealmGame() {
 
       return {
         group: g,
+        frontPlane,
+        frontMat,
         beaconMat,
         homePos: home,
         altarPos: altarSlots[idx],
@@ -985,6 +1004,72 @@ export default function TarotRealmGame() {
     const scratchVecB = new THREE.Vector3();
     const monolithTargets = monoliths.map((m) => m.group);
 
+    resetRunRef.current = () => {
+      if (victoryTimerId !== null) {
+        window.clearTimeout(victoryTimerId);
+        victoryTimerId = null;
+      }
+      act = 1;
+      essencesInAct = 0;
+      cardsAwakened = 0;
+      lucidity = 3;
+      harmonyScore = 0;
+      invulnTimer = 0;
+      pulseCooldown = 0;
+      pulseAnim = 0;
+      hitstopTimer = 0;
+      shakeIntensity = 0;
+      bannerText = "Acto I · Reúne 3 esencias para abrir el Arcano del Pasado";
+
+      seeker.position.set(0, 0, 5.2);
+      seeker.rotation.set(0, 0, 0);
+      seeker.visible = true;
+
+      pLife.fill(0);
+      for (let i = 0; i < PARTICLE_COUNT; i++) {
+        pPositions[i * 3 + 1] = -999;
+      }
+      pGeo.attributes.position.needsUpdate = true;
+
+      frontTextures.forEach((t) => t.dispose());
+      frontTextures.length = 0;
+      monoliths.forEach((m, idx) => {
+        const nextDrawn = ritualDrawnRef.current[idx];
+        if (nextDrawn) {
+          const nextTex = buildCardFrontTexture(
+            nextDrawn.card,
+            getCardArtRef.current(nextDrawn.card.id),
+            maxAniso
+          );
+          frontTextures.push(nextTex);
+          m.frontMat.map = nextTex;
+          m.frontMat.needsUpdate = true;
+          m.frontPlane.rotation.z = nextDrawn.reversed ? Math.PI : 0;
+        }
+        m.group.position.copy(m.homePos);
+        m.group.rotation.set(0, 0, 0);
+        m.group.scale.setScalar(1);
+        m.unsealed = false;
+        m.awakened = false;
+        m.flyProgress = 0;
+        m.beaconMat.color.setHex(0x6f5f92);
+        m.beaconMat.opacity = 0.45;
+      });
+
+      shadows.forEach((s, idx) => {
+        s.active = idx === 0;
+        s.group.visible = s.active;
+        s.state = "patrol";
+        s.timer = 1.8 + idx * 0.9;
+        s.telegraphMat.opacity = 0;
+        const startAng = (idx * Math.PI * 2) / 3 + 0.5;
+        s.group.position.set(Math.cos(startAng) * 11.5, 0, Math.sin(startAng) * 11.5);
+      });
+
+      spawnEssenceWave(1);
+      syncHud();
+    };
+
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
@@ -1081,6 +1166,18 @@ export default function TarotRealmGame() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        voiceOracleOpenRef.current ||
+        document.querySelector('[role="dialog"]') ||
+        (e.target instanceof HTMLElement &&
+          (e.target.tagName === "INPUT" ||
+            e.target.tagName === "TEXTAREA" ||
+            e.target.tagName === "SELECT" ||
+            e.target.isContentEditable))
+      ) {
+        heldKeys.clear();
+        return;
+      }
       heldKeys.add(e.code);
       if (e.repeat) return;
 
@@ -1091,8 +1188,13 @@ export default function TarotRealmGame() {
       }
 
       if (e.code === "Escape" || e.code === "KeyP") {
-        if (phaseRef.current === "PLAYING") setPhase("PAUSED");
-        else if (phaseRef.current === "PAUSED") setPhase("PLAYING");
+        if (phaseRef.current === "PLAYING") {
+          setPhase("PAUSED");
+        } else if (phaseRef.current === "PAUSED") {
+          setPhase("PLAYING");
+        } else if (e.code === "Escape") {
+          exitGameRef.current();
+        }
         return;
       }
 
@@ -1156,7 +1258,8 @@ export default function TarotRealmGame() {
     resizeObserver.observe(container);
 
     // Bucle principal de animación con dt acotado
-    const clock = new THREE.Clock();
+    const loopStartMs = performance.now();
+    let prevFrameMs = loopStartMs;
     const camTarget = new THREE.Vector3();
     const desiredCamPos = new THREE.Vector3();
     let hudTick = 0;
@@ -1164,9 +1267,11 @@ export default function TarotRealmGame() {
 
     const animate = () => {
       rafId = requestAnimationFrame(animate);
-      const rawDt = clock.getDelta();
+      const nowMs = performance.now();
+      const rawDt = Math.max(0, (nowMs - prevFrameMs) / 1000);
+      prevFrameMs = nowMs;
       const dt = Math.min(rawDt, 0.05);
-      const elapsed = clock.getElapsedTime();
+      const elapsed = (nowMs - loopStartMs) / 1000;
 
       if (pulseTriggerRef.current) {
         pulseTriggerRef.current = false;
@@ -1202,8 +1307,11 @@ export default function TarotRealmGame() {
         pGeo.attributes.position.needsUpdate = true;
       }
 
-      // En pantalla de título o victoria: órbita cinematográfica suave alrededor del santuario
-      if (phaseRef.current !== "PLAYING") {
+      // En pantalla de título, victoria, pausa o diálogo del Oráculo: órbita suave sin avanzar combate
+      if (phaseRef.current !== "PLAYING" || voiceOracleOpenRef.current) {
+        if (voiceOracleOpenRef.current) {
+          heldKeys.clear();
+        }
         const orbitAng = elapsed * 0.22;
         camera.position.set(
           Math.sin(orbitAng) * 16.5,
@@ -1463,7 +1571,7 @@ export default function TarotRealmGame() {
     rafId = requestAnimationFrame(animate);
 
     return () => {
-      document.body.style.overflow = "";
+      resetRunRef.current = null;
       cancelAnimationFrame(rafId);
       if (victoryTimerId !== null) {
         window.clearTimeout(victoryTimerId);
@@ -1500,7 +1608,14 @@ export default function TarotRealmGame() {
       if (renderer.domElement.parentNode === container) {
         container.removeChild(renderer.domElement);
       }
+      releaseScroll();
     };
+  }, [isGameOpen]);
+
+  // Reiniciar entidades y texturas sin destruir el contexto WebGL cuando cambia runSeed
+  useEffect(() => {
+    if (!isGameOpen || runSeed === 0) return;
+    resetRunRef.current?.();
   }, [isGameOpen, runSeed]);
 
   if (!isGameOpen) return null;
@@ -1545,7 +1660,8 @@ export default function TarotRealmGame() {
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[90] h-[100dvh] w-screen select-none overflow-hidden bg-[#0b0713] text-ivory"
+      data-tarot-sanctuary="true"
+      className="fixed inset-0 z-[90] h-[100dvh] w-full select-none overflow-hidden bg-[#0b0713] text-ivory"
       role="application"
       aria-label="Santuario 3D de los Cuatro Elementos"
     >
@@ -1557,7 +1673,7 @@ export default function TarotRealmGame() {
         {phase === "PLAYING" ? (
           <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-xl border border-gold-600/45 bg-[#100a1c]/92 px-3.5 py-2 shadow-lg">
             <div>
-              <span className="block font-display text-[9px] uppercase tracking-[0.24em] text-gold-400">
+              <span className="block font-display text-[11px] uppercase tracking-[0.2em] text-gold-400">
                 Acto {hud.act}/3 · {POSITIONS[hud.act - 1]}
               </span>
               <span className="font-display text-sm font-bold tabular-nums text-ivory">
@@ -1596,8 +1712,9 @@ export default function TarotRealmGame() {
             <>
               <button
                 type="button"
+                aria-pressed={touchMode}
                 onClick={() => setTouchMode((t) => !t)}
-                className="flex min-h-[44px] items-center justify-center rounded-xl border border-gold-600/45 bg-[#100a1c]/92 px-3 font-display text-[10px] font-bold uppercase tracking-[0.15em] text-plum-300 hover:text-gold-300"
+                className="flex min-h-[44px] items-center justify-center rounded-xl border border-gold-600/45 bg-[#100a1c]/92 px-3 font-display text-[11px] font-bold uppercase tracking-[0.14em] text-plum-300 hover:text-gold-300"
                 title="Alternar mandos táctiles"
               >
                 {touchMode ? "Táctil ON" : "Táctil"}
@@ -1615,15 +1732,19 @@ export default function TarotRealmGame() {
           <button
             type="button"
             onClick={handleToggleMute}
-            className="flex h-11 w-11 items-center justify-center rounded-xl border border-gold-600/45 bg-[#100a1c]/92 font-display text-xs font-bold text-gold-300 hover:bg-gold-500 hover:text-night-950"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-gold-600/45 bg-[#100a1c]/92 text-gold-300 hover:bg-gold-500 hover:text-night-950"
             aria-label={muted ? "Activar sonido" : "Silenciar sonido"}
           >
-            {muted ? "🔇" : "♪"}
+            {muted ? (
+              <VolumeX className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Volume2 className="h-4 w-4" aria-hidden="true" />
+            )}
           </button>
           <button
             type="button"
             onClick={handleExitGame}
-            className="flex min-h-[44px] items-center justify-center rounded-xl border border-gold-600/45 bg-[#100a1c]/92 px-3.5 font-display text-[10px] font-bold uppercase tracking-[0.18em] text-ivory hover:border-gold-400 hover:text-gold-300"
+            className="flex min-h-[44px] items-center justify-center rounded-xl border border-gold-600/45 bg-[#100a1c]/92 px-3.5 font-display text-[11px] font-bold uppercase tracking-[0.16em] text-ivory hover:border-gold-400 hover:text-gold-300"
           >
             Salir ✕
           </button>
@@ -1644,14 +1765,17 @@ export default function TarotRealmGame() {
         <div className="pointer-events-none absolute inset-x-0 bottom-16 z-20 flex items-end justify-between px-5 sm:bottom-20 sm:px-8">
           {/* Joystick izquierdo */}
           <div
-            onTouchStart={handleJoyStart}
-            onTouchMove={(e) => {
-              if (e.touches[0]) {
-                updateJoyFromPoint(e.touches[0].clientX, e.touches[0].clientY);
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              handleJoyStart(e);
+            }}
+            onPointerMove={(e) => {
+              if (joyOriginRef.current) {
+                updateJoyFromPoint(e.clientX, e.clientY);
               }
             }}
-            onTouchEnd={handleJoyEnd}
-            onTouchCancel={handleJoyEnd}
+            onPointerUp={handleJoyEnd}
+            onPointerCancel={handleJoyEnd}
             className="pointer-events-auto relative flex h-28 w-28 touch-none items-center justify-center rounded-full border-2 border-gold-500/50 bg-[#100a1c]/85"
             aria-label="Joystick de movimiento"
           >
@@ -1668,7 +1792,7 @@ export default function TarotRealmGame() {
               pulseTriggerRef.current = true;
             }}
             disabled={hud.pulseCooldown > 0}
-            className="pointer-events-auto flex h-20 w-20 touch-none flex-col items-center justify-center rounded-full border-2 border-gold-400 bg-gold-500 font-display text-[10px] font-black uppercase tracking-wider text-night-950 shadow-lg active:scale-95 disabled:opacity-45"
+            className="pointer-events-auto flex h-20 w-20 touch-none flex-col items-center justify-center rounded-full border-2 border-gold-400 bg-gold-500 font-display text-[11px] font-black uppercase tracking-wider text-night-950 shadow-lg active:scale-95 disabled:opacity-45"
           >
             <span>✦</span>
             <span>Pulso</span>
@@ -1681,7 +1805,7 @@ export default function TarotRealmGame() {
         <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center px-3">
           <div className="pointer-events-auto flex items-center gap-3 rounded-xl border border-gold-700/45 bg-[#100a1c]/92 px-3.5 py-2 text-xs text-parch">
             {!dockCollapsed && (
-              <span className="hidden sm:inline font-display text-[10px] uppercase tracking-[0.18em] text-plum-300">
+              <span className="hidden sm:inline font-display text-[11px] uppercase tracking-[0.16em] text-plum-300">
                 WASD Mover · Espacio Pulso Astral · Click Carta · M Sonido
               </span>
             )}
@@ -1694,14 +1818,14 @@ export default function TarotRealmGame() {
                   question: "Guíame durante mi travesía por el Santuario de los Cuatro Elementos",
                 })
               }
-              className="min-h-[36px] rounded-lg border border-gold-500/60 bg-gold-500/15 px-3 py-1 font-display text-[10px] font-bold uppercase tracking-[0.16em] text-gold-300 hover:bg-gold-500 hover:text-night-950"
+              className="min-h-[44px] rounded-lg border border-gold-500/60 bg-gold-500/15 px-3.5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.14em] text-gold-300 hover:bg-gold-500 hover:text-night-950"
             >
               Voz del Oráculo
             </button>
             <button
               type="button"
               onClick={() => setDockCollapsed((c) => !c)}
-              className="hidden sm:inline-flex min-h-[36px] items-center px-2 font-display text-[10px] uppercase tracking-wider text-plum-300 hover:text-ivory"
+              className="hidden sm:inline-flex min-h-[44px] items-center px-2.5 font-display text-[11px] uppercase tracking-wider text-plum-300 hover:text-ivory"
               title="Plegar ayuda (H)"
             >
               {dockCollapsed ? "Controles ▴" : "Ocultar ▾"}
@@ -1710,8 +1834,33 @@ export default function TarotRealmGame() {
         </div>
       )}
 
+      {/* RESPALDO SI WEBGL NO ESTÁ DISPONIBLE */}
+      {webglError && (
+        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0b0713]/95 p-6 text-center">
+          <div className="max-w-md rounded-2xl border border-gold-500/50 bg-[#100a1c] p-7 shadow-2xl">
+            <p className="font-display text-xs font-bold uppercase tracking-[0.22em] text-gold-400">
+              Santuario 3D · Aceleración gráfica requerida
+            </p>
+            <h3 className="mt-2 font-display text-2xl font-bold text-ivory">
+              Tu navegador no pudo abrir el lienzo WebGL
+            </h3>
+            <p className="mt-3 text-base italic text-parch">
+              Puedes seguir disfrutando de tus tiradas, el Códice de 78 arcanos y
+              la Cámara de Voz en vivo sin interrupciones.
+            </p>
+            <button
+              type="button"
+              onClick={handleExitGame}
+              className="mt-6 min-h-[48px] rounded-full bg-gold-500 px-7 py-3 font-display text-xs font-bold uppercase tracking-[0.2em] text-night-950"
+            >
+              Volver a Arcana
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* PANTALLA DE TÍTULO SOBRE EL MUNDO 3D EN VIVO */}
-      {phase === "TITLE" && (
+      {!webglError && phase === "TITLE" && (
         <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-end pb-10 px-5 text-center sm:justify-center sm:pb-0">
           <div className="pointer-events-auto max-w-xl rounded-2xl border border-gold-500/45 bg-[#100a1c]/90 px-6 py-7 shadow-[0_30px_90px_rgba(0,0,0,0.85)] sm:px-10 sm:py-9">
             <svg
@@ -1730,8 +1879,8 @@ export default function TarotRealmGame() {
                 fill="currentColor"
               />
             </svg>
-            <p className="mt-2 font-display text-[10px] font-bold uppercase tracking-[0.38em] text-gold-400">
-              Ritual Interactivo en 3D · Aguas y Raíces
+            <p className="mt-2 font-display text-[11px] font-bold uppercase tracking-[0.34em] text-gold-400">
+              Ritual Interactivo en 3D · Agua, Fuego, Tierra y Viento
             </p>
             <h2 className="mt-2 font-display text-2xl font-black tracking-[0.06em] text-ivory sm:text-4xl">
               EL SANTUARIO DE LOS CUATRO ELEMENTOS
@@ -1750,7 +1899,7 @@ export default function TarotRealmGame() {
               Entrar al Santuario
             </button>
 
-            <p className="mt-4 font-display text-[10px] uppercase tracking-[0.2em] text-plum-300">
+            <p className="mt-4 font-display text-[11px] uppercase tracking-[0.18em] text-plum-300">
               WASD / Joystick Mover · Espacio / Pulso Disipar Sombras · Tocar Carta Revelar
             </p>
           </div>
@@ -1761,7 +1910,7 @@ export default function TarotRealmGame() {
       {phase === "PAUSED" && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0b0713]/80 p-4">
           <div className="w-full max-w-sm rounded-2xl border border-gold-500/50 bg-[#100a1c] p-6 text-center shadow-2xl">
-            <p className="font-display text-[10px] uppercase tracking-[0.32em] text-gold-400">
+            <p className="font-display text-[11px] uppercase tracking-[0.28em] text-gold-400">
               Tiempo detenido
             </p>
             <h3 className="mt-2 font-display text-2xl font-bold text-ivory">
@@ -1798,7 +1947,7 @@ export default function TarotRealmGame() {
       {phase === "GAME_OVER" && (
         <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0b0713]/85 p-4">
           <div className="w-full max-w-md rounded-2xl border border-rose-400/50 bg-[#100a1c] p-6 text-center shadow-2xl sm:p-8">
-            <p className="font-display text-[10px] uppercase tracking-[0.32em] text-rose-400">
+            <p className="font-display text-[11px] uppercase tracking-[0.28em] text-rose-400">
               El velo se cerró
             </p>
             <h3 className="mt-2 font-display text-2xl font-bold text-ivory sm:text-3xl">
@@ -1832,7 +1981,7 @@ export default function TarotRealmGame() {
         <div className="absolute inset-0 z-30 flex items-center justify-center overflow-y-auto bg-[#0b0713]/88 p-4">
           <div className="my-auto max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-gold-500/60 bg-[#100a1c] p-5 shadow-2xl sm:p-8">
             <div className="text-center">
-              <p className="font-display text-[10px] font-bold uppercase tracking-[0.35em] text-gold-400">
+              <p className="font-display text-[11px] font-bold uppercase tracking-[0.3em] text-gold-400">
                 Ritual Completado · {hud.harmonyScore} pts de Armonía
               </p>
               <h3 className="mt-1.5 font-display text-2xl font-bold text-ivory sm:text-3xl">
@@ -1843,7 +1992,7 @@ export default function TarotRealmGame() {
             <div className="mt-6 grid grid-cols-3 gap-3 sm:gap-5">
               {ritualDrawn.map((d, i) => (
                 <div key={i} className="flex flex-col items-center text-center">
-                  <span className="mb-1.5 font-display text-[10px] font-bold uppercase tracking-[0.22em] text-gold-400">
+                  <span className="mb-1.5 font-display text-[11px] font-bold uppercase tracking-[0.2em] text-gold-400">
                     {POSITIONS[i]}
                   </span>
                   <div

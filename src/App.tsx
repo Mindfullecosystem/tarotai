@@ -12,6 +12,8 @@ import Footer from "./components/Footer";
 import { WorkspaceProvider } from "./context/WorkspaceContext";
 import { CustomDeckProvider, useCustomDeck } from "./context/CustomDeckContext";
 import { AccessProvider, useAccess } from "./context/AccessContext";
+import { ThemeProvider } from "./context/ThemeContext";
+import { StardustProvider } from "./context/StardustContext";
 
 const CustomDeckStudio = lazy(() => import("./components/CustomDeckStudio"));
 const VoiceOracleModal = lazy(() => import("./components/VoiceOracleModal"));
@@ -36,7 +38,7 @@ function LazyCreatorStudio() {
 
 function LazyGlobalModals() {
   const { isVoiceOracleOpen, isGameOpen } = useCustomDeck();
-  const { checkoutPlan, closeCheckout } = useAccess();
+  const { checkoutPlan, checkoutTopicPrefill, closeCheckout } = useAccess();
 
   if (!isVoiceOracleOpen && !isGameOpen && !checkoutPlan) return null;
   return (
@@ -44,7 +46,12 @@ function LazyGlobalModals() {
       {isVoiceOracleOpen && <VoiceOracleModal />}
       {isGameOpen && <TarotRealmGame />}
       {checkoutPlan && (
-        <CheckoutModal plan={checkoutPlan} onClose={closeCheckout} />
+        <CheckoutModal
+          key={`${checkoutPlan.id}-${checkoutTopicPrefill ?? ""}`}
+          plan={checkoutPlan}
+          initialTopic={checkoutTopicPrefill ?? ""}
+          onClose={closeCheckout}
+        />
       )}
     </Suspense>
   );
@@ -52,30 +59,37 @@ function LazyGlobalModals() {
 
 export default function App() {
   return (
-    <WorkspaceProvider>
-      <CustomDeckProvider>
-        <AccessProvider>
-          <div className="relative min-h-screen overflow-x-clip bg-night-950 text-ivory">
-            <Starfield />
-            <div className="noise-overlay" aria-hidden="true" />
-            <Nav />
-            <main className="relative z-10">
-              <Hero />
-              <DailyRitual />
-              <Reading />
-              <Gallery />
-              <LazyCreatorStudio />
-              <LunarJournal />
-              <Pricing />
-            </main>
-            <div className="relative z-10">
-              <Footer />
-            </div>
-            <MobileBottomNav />
-            <LazyGlobalModals />
-          </div>
-        </AccessProvider>
-      </CustomDeckProvider>
-    </WorkspaceProvider>
+    <ThemeProvider>
+      <StardustProvider>
+        <WorkspaceProvider>
+          <CustomDeckProvider>
+            <AccessProvider>
+              <div className="relative min-h-screen overflow-x-clip bg-night-950 text-ivory">
+                <a href="#main-content" className="skip-link">
+                  Saltar al contenido principal
+                </a>
+                <Starfield />
+                <div className="noise-overlay" aria-hidden="true" />
+                <Nav />
+                <main id="main-content" tabIndex={-1} className="relative z-10 outline-none">
+                  <Hero />
+                  <DailyRitual />
+                  <Reading />
+                  <Gallery />
+                  <LazyCreatorStudio />
+                  <LunarJournal />
+                  <Pricing />
+                </main>
+                <div className="relative z-10">
+                  <Footer />
+                </div>
+                <MobileBottomNav />
+                <LazyGlobalModals />
+              </div>
+            </AccessProvider>
+          </CustomDeckProvider>
+        </WorkspaceProvider>
+      </StardustProvider>
+    </ThemeProvider>
   );
 }

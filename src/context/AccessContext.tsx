@@ -20,6 +20,7 @@ import {
   getCatalogPlanById,
   isPassActive,
   isValidEmail,
+  mergeServerPassStatus,
   sanitizeAccessQuotaState,
   type AccessQuotaState,
   type CatalogPlan,
@@ -65,12 +66,19 @@ interface AccessContextValue {
     source?: string
   ) => Promise<{ ok: boolean; error?: string }>;
   activateDigitalPass: (params?: { email?: string; name?: string }) => void;
+  restorePassByEmail: (
+    email: string
+  ) => Promise<{ ok: boolean; active: boolean; message: string }>;
   submitLeadRecord: (payload: LeadCapturePayload) => Promise<void>;
   voiceAccess: VoiceOracleAccessEvaluation;
   recordVoiceSeconds: (seconds?: number) => void;
   recordOracleWrittenTurn: () => void;
   checkoutPlan: CatalogPlan | null;
-  openCheckout: (planOrId: CatalogPlan | string) => void;
+  checkoutTopicPrefill: string | null;
+  openCheckout: (
+    planOrId: CatalogPlan | string,
+    opts?: { prefillTopic?: string }
+  ) => void;
   closeCheckout: () => void;
 }
 
@@ -81,6 +89,9 @@ export function AccessProvider({ children }: { children: ReactNode }) {
     loadInitialAccessState
   );
   const [checkoutPlan, setCheckoutPlan] = useState<CatalogPlan | null>(null);
+  const [checkoutTopicPrefill, setCheckoutTopicPrefill] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -144,8 +155,103 @@ export function AccessProvider({ children }: { children: ReactNode }) {
   const activateDigitalPass = useCallback(
     (params?: { email?: string; name?: string }) => {
       setQuotaState((prev) => applyPassActivation(prev, params));
+      const cleanEmail = params?.email?.trim().toLowerCase() ?? "";
+      if (isValidEmail(cleanEmail)) {
+        void fetch("/api/pass/activate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: cleanEmail,
+            name: params?.name?.trim() || "",
+          }),
+        }).catch(() => {
+          // El pase queda activado localmente aunque falle la red
+        });
+      }
     },
     []
+  );
+
+  const restorePassByEmail = useCallback(
+    async (
+      email: string
+    ): Promise<{ ok: boolean; active: boolean; message: string }> => {
+      const cleanEmail = email.trim().toLowerCase();
+      if (!isValidEmail(cleanEmail)) {
+        return {
+          ok: false,
+          active: false,
+          message: "Introduce un correo electrónico válido para buscar tu Pase.",
+        };
+      }
+
+      if (
+        quotaState.memberEmail.toLowerCase() === cleanEmail &&
+        isPassActive(quotaState)
+      ) {
+        const exp = formatPassExpiry(quotaState);
+        return {
+          ok: true,
+          active: true,
+          message: exp
+            ? `Tu Pase «Círculo Lunar» ya está activo hasta el ${exp}.`
+            : "Tu Pase «Círculo Lunar» ya está activo en este dispositivo.",
+        };
+      }
+
+      try {
+        const res = await fetch(
+          `/api/pass/status?email=${encodeURIComponent(cleanEmail)}`
+        );
+        const data = (await res.json()) as {
+          active?: boolean;
+          email?: string;
+          name?: string;
+          expiresAtIso?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            active: false,
+            message:
+              data.error ||
+              "No pudimos consultar el estado de tu Pase en este momento.",
+          };
+        }
+
+        if (data.active && data.expiresAtIso) {
+          const nextState = mergeServerPassStatus(quotaState, {
+            email: data.email || cleanEmail,
+            name: data.name,
+            expiresAtIso: data.expiresAtIso,
+          });
+          setQuotaState(nextState);
+          const exp = formatPassExpiry(nextState);
+          return {
+            ok: true,
+            active: true,
+            message: exp
+              ? `¡Pase recuperado! Tu acceso ilimitado está activo hasta el ${exp}.`
+              : "¡Pase recuperado y activo por 30 días!",
+          };
+        }
+
+        return {
+          ok: true,
+          active: false,
+          message: `No encontramos un Pase activo vinculado a ${cleanEmail}. Si acabas de abonarlo, usa «Ya he abonado en SumUp» en la ventana del Pase.`,
+        };
+      } catch {
+        return {
+          ok: false,
+          active: false,
+          message:
+            "Error de conexión al buscar tu Pase. Inténtalo de nuevo en unos segundos.",
+        };
+      }
+    },
+    [quotaState]
   );
 
   const recordVoiceSeconds = useCallback((seconds: number = 1) => {
@@ -156,16 +262,21 @@ export function AccessProvider({ children }: { children: ReactNode }) {
     setQuotaState((prev) => applyOracleWrittenTurnUsed(prev));
   }, []);
 
-  const openCheckout = useCallback((planOrId: CatalogPlan | string) => {
-    if (typeof planOrId === "string") {
-      setCheckoutPlan(getCatalogPlanById(planOrId));
-    } else {
-      setCheckoutPlan(planOrId);
-    }
-  }, []);
+  const openCheckout = useCallback(
+    (planOrId: CatalogPlan | string, opts?: { prefillTopic?: string }) => {
+      if (typeof planOrId === "string") {
+        setCheckoutPlan(getCatalogPlanById(planOrId));
+      } else {
+        setCheckoutPlan(planOrId);
+      }
+      setCheckoutTopicPrefill(opts?.prefillTopic?.trim() || null);
+    },
+    []
+  );
 
   const closeCheckout = useCallback(() => {
     setCheckoutPlan(null);
+    setCheckoutTopicPrefill(null);
   }, []);
 
   const hasActivePass = useMemo(() => isPassActive(quotaState), [quotaState]);
@@ -187,11 +298,13 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       recordCompletedSpread,
       unlockWithEmail,
       activateDigitalPass,
+      restorePassByEmail,
       submitLeadRecord,
       voiceAccess,
       recordVoiceSeconds,
       recordOracleWrittenTurn,
       checkoutPlan,
+      checkoutTopicPrefill,
       openCheckout,
       closeCheckout,
     }),
@@ -199,6 +312,7 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       activateDigitalPass,
       checkSpreadAccess,
       checkoutPlan,
+      checkoutTopicPrefill,
       closeCheckout,
       hasActivePass,
       openCheckout,
@@ -207,6 +321,7 @@ export function AccessProvider({ children }: { children: ReactNode }) {
       recordCompletedSpread,
       recordOracleWrittenTurn,
       recordVoiceSeconds,
+      restorePassByEmail,
       submitLeadRecord,
       unlockWithEmail,
       voiceAccess,

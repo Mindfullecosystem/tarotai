@@ -74,7 +74,7 @@ export function getSpreadSchema(id: SpreadSchemaId): SpreadSchemaDef {
 /**
  * Filtra el mazo según la preferencia del consultante:
  * - "illustrated": devuelve únicamente las cartas con ilustración personalizada activa
- *   (por defecto las 38 cartas de Arcanos Mayores, Aguas y Raíces). Si hubiera menos de 3, devuelve el mazo completo.
+ *   (cartas de Arcanos Mayores, Agua, Fuego, Tierra y Viento). Si hubiera menos de 3, devuelve el mazo completo.
  * - "full": devuelve las 78 cartas completas.
  */
 export function filterDeckByPool(
@@ -299,10 +299,10 @@ export function composeDeterministicSpreadReading(
   // Nota alquímica cruzando elementos, Arcanos Mayores y orientaciones
   const elementWisdom: Record<string, string> = {
     Éter: "Predomina el Éter de los Arcanos Mayores: no es un asunto pasajero, sino un umbral evolutivo de fondo.",
-    Agua: "Predomina el elemento Agua (Palo de Aguas): la respuesta nace de la sensibilidad emocional, la escucha y la fluidez afectiva.",
-    Tierra: "Predomina el elemento Tierra (Palo de Raíces): el mazo pide ritmo paciente, cuerpo presente y pasos tangibles.",
-    Aire: "Predomina el elemento Aire (Espadas): conviene despejar el ruido mental y nombrar la verdad con sencillez.",
-    Fuego: "Predomina el elemento Fuego (Bastos): hay chispa vital, deseo y coraje listos para ponerse en marcha.",
+    Agua: "Predomina el elemento Agua (Palo de Agua): la respuesta nace de la sensibilidad emocional, la escucha y la fluidez afectiva.",
+    Tierra: "Predomina el elemento Tierra (Palo de Tierra): el mazo pide ritmo paciente, cuerpo presente y pasos tangibles.",
+    Aire: "Predomina el elemento Aire (Palo de Viento): conviene despejar el ruido mental y nombrar la verdad con sencillez.",
+    Fuego: "Predomina el elemento Fuego (Palo de Fuego): hay chispa vital, deseo y coraje listos para ponerse en marcha.",
   };
 
   const polarityText =
@@ -526,12 +526,12 @@ const MINOR_DECAN_CORRESPONDENCES: Record<string, string> = {
   "copas-VIII": "Saturno en Piscis (1.er decanato · Búsqueda del manantial)",
   "copas-IX": "Júpiter en Piscis (2.º decanato · Gratitud colmada y gozo)",
   "copas-X": "Marte en Piscis (3.er decanato · Paz compartida y arraigo)",
-  "copas-P": "Tierra de Agua (Exploradora · La intuición naciente)",
-  "copas-C": "Fuego de Agua (Guardián · El corazón apasionado)",
+  "copas-S": "Tierra de Agua (Paje · La intuición naciente)",
+  "copas-C": "Fuego de Agua (Caballero · El corazón apasionado)",
   "copas-Q": "Agua de Agua (Reina · La receptividad infinita)",
   "copas-K": "Aire de Agua (Rey · La sabiduría compasiva)",
 
-  // --- PALO DE RAÍCES (OROS) ---
+  // --- PALO DE LUCES (OROS) ---
   "oros-A": "Raíz primordial de la Tierra (Tauro · Virgo · Capricornio)",
   "oros-II": "Júpiter en Capricornio (1.er decanato · Juego armónico)",
   "oros-III": "Marte en Capricornio (2.º decanato · Obra maestra artesanal)",
@@ -542,12 +542,12 @@ const MINOR_DECAN_CORRESPONDENCES: Record<string, string> = {
   "oros-VIII": "Sol en Virgo (1.er decanato · Esmero y labranza diaria)",
   "oros-IX": "Venus en Virgo (2.º decanato · Autosuficiencia y fruto maduro)",
   "oros-X": "Mercurio en Virgo (3.er decanato · Legado de generaciones)",
-  "oros-P": "Tierra de Tierra (Explorador · El aprendiz humilde)",
-  "oros-C": "Fuego de Tierra (Guardián · La constancia inquebrantable)",
-  "oros-Q": "Agua de Tierra (Sanadora / Reina · Nutrición y amparo)",
-  "oros-K": "Aire de Tierra (Sabio / Rey · El arquitecto del reino)",
+  "oros-S": "Tierra de Tierra (Paje · El aprendiz humilde)",
+  "oros-C": "Fuego de Tierra (Caballero · La constancia inquebrantable)",
+  "oros-Q": "Agua de Tierra (Reina · Nutrición y amparo)",
+  "oros-K": "Aire de Tierra (Rey · El arquitecto del reino)",
 
-  // --- PALO DE ESPADAS ---
+  // --- PALO DE VIENTOS (ESPADAS) ---
   "espadas-A": "Raíz primordial del Aire (Géminis · Libra · Acuario)",
   "espadas-II": "Luna en Libra (1.er decanato · Paz armada y tregua mental)",
   "espadas-III": "Saturno en Libra (2.º decanato · Dolor lúcido que madura)",
@@ -558,12 +558,12 @@ const MINOR_DECAN_CORRESPONDENCES: Record<string, string> = {
   "espadas-VIII": "Júpiter en Géminis (1.er decanato · Velo de la mente)",
   "espadas-IX": "Marte en Géminis (2.º decanato · Desvelo y vigilia)",
   "espadas-X": "Sol en Géminis (3.er decanato · Fin de la noche oscura)",
-  "espadas-P": "Tierra de Aire (Paje · La mente inquisitiva)",
+  "espadas-S": "Tierra de Aire (Paje · La mente inquisitiva)",
   "espadas-C": "Fuego de Aire (Caballero · La verdad tajante)",
   "espadas-Q": "Agua de Aire (Reina · El discernimiento puro)",
   "espadas-K": "Aire de Aire (Rey · La justicia de la razón)",
 
-  // --- PALO DE BASTOS ---
+  // --- PALO DE FUEGOS (BASTOS) ---
   "bastos-A": "Raíz primordial del Fuego (Aries · Leo · Sagitario)",
   "bastos-II": "Marte en Aries (1.er decanato · El horizonte conquistado)",
   "bastos-III": "Sol en Aries (2.º decanato · Los barcos en camino)",
@@ -574,7 +574,7 @@ const MINOR_DECAN_CORRESPONDENCES: Record<string, string> = {
   "bastos-VIII": "Mercurio en Sagitario (1.er decanato · Velocidad de la flecha)",
   "bastos-IX": "Luna en Sagitario (2.º decanato · Guardia paciente y fortaleza)",
   "bastos-X": "Saturno en Sagitario (3.er decanato · La carga casi cumplida)",
-  "bastos-P": "Tierra de Fuego (Paje · La chispa entusiasta)",
+  "bastos-S": "Tierra de Fuego (Paje · La chispa entusiasta)",
   "bastos-C": "Fuego de Fuego (Caballero · El viaje impetuoso)",
   "bastos-Q": "Agua de Fuego (Reina · El carisma generoso)",
   "bastos-K": "Aire de Fuego (Rey · La visión pionera)",
@@ -613,28 +613,28 @@ export function getCardEsotericProfile(card: {
     { element: string; defaultAstro: string; loveBase: string; workBase: string; soulBase: string }
   > = {
     copas: {
-      element: "Agua · Palo de Aguas",
+      element: "Agua · Palo de Agua",
       defaultAstro: "Trígono de Agua (Cáncer · Escorpio · Piscis)",
       loveBase: `Cultiva ${key0} y ${key1} desde la escucha afectiva y la apertura del corazón.`,
       workBase: `Aporta sensibilidad creativa, intuición empática y armonía humana a tu labor.`,
       soulBase: `Deja que la marea emocional fluya sin represarla para recuperar claridad interior.`,
     },
     oros: {
-      element: "Tierra · Palo de Raíces",
+      element: "Tierra · Palo de Tierra",
       defaultAstro: "Trígono de Tierra (Tauro · Virgo · Capricornio)",
       loveBase: `Construye confianza mediante presencia diaria, gestos cuidados y ${key0}.`,
       workBase: `Momento propicio para consolidar ${key0} y ${key1} con constancia artesanal.`,
       soulBase: `Enraiza tus ideas en el cuerpo, la naturaleza y el ritmo paciente de la semilla.`,
     },
     espadas: {
-      element: "Aire · Palo de Espadas",
+      element: "Aire · Palo de Viento",
       defaultAstro: "Trígono de Aire (Géminis · Libra · Acuario)",
       loveBase: `La palabra honesta y serena despeja malentendidos y abre espacio a ${key0}.`,
       workBase: `Aplica discernimiento limpio, estrategia lúcida y foco en ${key1}.`,
       soulBase: `Ordena el pensamiento para que la mente sea una aliada clara y no una tormenta.`,
     },
     bastos: {
-      element: "Fuego · Palo de Bastos",
+      element: "Fuego · Palo de Fuego",
       defaultAstro: "Trígono de Fuego (Aries · Leo · Sagitario)",
       loveBase: `Aviva la espontaneidad, el entusiasmo compartido y la calidez de ${key0}.`,
       workBase: `Canaliza tu iniciativa hacia ${key0} y ${key1} con coraje creativo.`,

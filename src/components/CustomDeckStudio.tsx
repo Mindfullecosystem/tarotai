@@ -106,7 +106,8 @@ export default function CustomDeckStudio() {
 
   const [tab, setTab] = useState<StudioTab>("collection");
   const [selectedCardId, setSelectedCardId] = useState<string>(studioSelectedCardId);
-  const [suitFilter, setSuitFilter] = useState<Suit | "custom">("custom");
+  const [suitFilter, setSuitFilter] = useState<Suit | "custom" | "missing">("custom");
+  const [showPendingGuide, setShowPendingGuide] = useState(false);
 
   // Formulario de subida / edición de metadatos
   const [draftName, setDraftName] = useState("");
@@ -168,19 +169,62 @@ export default function CustomDeckStudio() {
   const activeOverride = customOverrides[baseCard.id];
   const resolvedCard = resolveCard(baseCard);
 
+  const prevCardIdRef = useRef<string | null>(null);
+  const prevOverrideUpdatedAtRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
     const ov = customOverrides[baseCard.id];
+    const cardChanged = prevCardIdRef.current !== baseCard.id;
+    const overrideChanged = prevOverrideUpdatedAtRef.current !== ov?.updatedAt;
+    if (!cardChanged && !overrideChanged) return;
+
+    prevCardIdRef.current = baseCard.id;
+    prevOverrideUpdatedAtRef.current = ov?.updatedAt;
+
     setDraftName(ov?.customName ?? resolvedCard.name);
     setDraftDescription(ov?.customDescription ?? resolvedCard.description);
     setDraftFraming(ov?.framing ?? "full-bleed");
     setDraftImageUrl(ov?.imageUrl ?? "");
     setForgedPreviewUrl(null);
-    setStatusMsg(null);
+    if (cardChanged) {
+      setStatusMsg(null);
+    }
   }, [baseCard.id, customOverrides, resolvedCard.description, resolvedCard.name]);
+
+  const missingCards = useMemo(
+    () => DECK.filter((c) => !customOverrides[c.id]),
+    [customOverrides]
+  );
+
+  const suitStats = useMemo(() => {
+    const suits: Array<{ key: Suit; label: string; icon: string }> = [
+      { key: "copas", label: "Agua (Copas)", icon: "🌊" },
+      { key: "oros", label: "Tierra (Oros)", icon: "🌿" },
+      { key: "bastos", label: "Fuego (Bastos)", icon: "🔥" },
+      { key: "major", label: "Arcanos Mayores", icon: "🔮" },
+      { key: "espadas", label: "Viento (Espadas)", icon: "⚔️" },
+    ];
+    return suits.map((s) => {
+      const allInSuit = DECK.filter((c) => c.suit === s.key);
+      const done = allInSuit.filter((c) => Boolean(customOverrides[c.id])).length;
+      const total = allInSuit.length;
+      return {
+        ...s,
+        total,
+        done,
+        percent: Math.round((done / total) * 100),
+        isComplete: done === total,
+        pending: total - done,
+      };
+    });
+  }, [customOverrides]);
 
   const filteredCards = useMemo(() => {
     if (suitFilter === "custom") {
       return DECK.filter((c) => Boolean(customOverrides[c.id]));
+    }
+    if (suitFilter === "missing") {
+      return DECK.filter((c) => !customOverrides[c.id]);
     }
     return DECK.filter((c) => c.suit === suitFilter);
   }, [customOverrides, suitFilter]);
@@ -405,7 +449,7 @@ export default function CustomDeckStudio() {
     <section
       id="taller"
       ref={sectionRef}
-      className="relative border-y border-gold-700/25 bg-night-900/60 py-16 sm:py-24 md:py-28"
+      className="relative scroll-mt-20 border-y border-gold-700/25 bg-night-900/60 py-16 sm:py-24 md:py-28"
     >
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,rgba(217,179,108,0.08),transparent_60%)]" />
       <div className="relative mx-auto max-w-7xl px-4 sm:px-6 md:px-8">
@@ -424,7 +468,8 @@ export default function CustomDeckStudio() {
                   {AUTHOR_CARD_IDS.length} cartas personalizadas
                 </strong>{" "}
                 ({TOTAL_AUTHOR_ILLUSTRATIONS} láminas contando variantes de{" "}
-                <em>Arcanos Mayores</em>, <em>Aguas</em> y <em>Raíces</em>) ya
+                <em>Arcanos Mayores</em>, <em>Agua</em>, <em>Fuego</em>,{" "}
+                <em>Tierra</em> y <em>Viento</em>) ya
                 habitan el oráculo. Sube nuevas cartas desde tu dispositivo o
                 Google Drive, o forja y edita ilustraciones en vivo.
               </p>
@@ -440,6 +485,7 @@ export default function CustomDeckStudio() {
                 <button
                   type="button"
                   onClick={() => setDeckMode("custom")}
+                  aria-pressed={deckMode === "custom"}
                   className={`min-h-[44px] rounded-lg px-3.5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.16em] transition-all ${
                     deckMode === "custom"
                       ? "bg-gold-500 text-night-950"
@@ -451,6 +497,7 @@ export default function CustomDeckStudio() {
                 <button
                   type="button"
                   onClick={() => setDeckMode("classic")}
+                  aria-pressed={deckMode === "classic"}
                   className={`min-h-[44px] rounded-lg px-3.5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.16em] transition-all ${
                     deckMode === "classic"
                       ? "bg-gold-500 text-night-950"
@@ -471,28 +518,156 @@ export default function CustomDeckStudio() {
           </div>
         </Reveal>
 
+        {/* Panel de progreso de la baraja y cartas pendientes */}
+        <Reveal delay={60} className="mt-6">
+          <div className="rounded-2xl border border-gold-600/35 bg-night-850/90 p-4 sm:p-5 shadow-lg backdrop-blur-md">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <p className="font-display text-[11px] font-bold uppercase tracking-[0.22em] text-gold-300">
+                    Progreso de la Baraja de Autor · {customizedCount} de 78 cartas ({Math.round((customizedCount / 78) * 100)}%)
+                  </p>
+                </div>
+                <p className="mt-1 text-sm italic text-parch/90">
+                  {missingCards.length === 0
+                    ? "¡La baraja completa de 78 cartas está ilustrada con tu arte original!"
+                    : `Quedan ${missingCards.length} cartas por ilustrar para completar el mazo sagrado al 100%.`}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-expanded={showPendingGuide}
+                  onClick={() => {
+                    setSuitFilter("missing");
+                    setShowPendingGuide((v) => !v);
+                  }}
+                  className={`min-h-[44px] rounded-xl border px-3.5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.14em] transition-all ${
+                    suitFilter === "missing" || showPendingGuide
+                      ? "border-amber-400 bg-amber-400/20 text-amber-200"
+                      : "border-gold-700/50 bg-night-900/80 text-gold-300 hover:border-gold-400"
+                  }`}
+                >
+                  {showPendingGuide ? "Ocultar lista de pendientes" : `Ver ${missingCards.length} cartas pendientes`}
+                </button>
+              </div>
+            </div>
+
+            {/* Barra de progreso global */}
+            <div className="mt-3.5 h-2 w-full overflow-hidden rounded-full bg-night-950/80 border border-gold-700/30">
+              <div
+                className="h-full bg-gradient-to-r from-amber-500 via-gold-400 to-emerald-400 transition-all duration-500"
+                style={{ width: `${Math.min(100, (customizedCount / 78) * 100)}%` }}
+              />
+            </div>
+
+            {/* Desglose por palos */}
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {suitStats.map((stat) => (
+                <button
+                  key={stat.key}
+                  type="button"
+                  aria-pressed={suitFilter === stat.key}
+                  onClick={() => setSuitFilter(stat.key)}
+                  className={`flex min-h-[76px] flex-col rounded-xl border p-2.5 text-left transition-all ${
+                    suitFilter === stat.key
+                      ? "border-gold-400 bg-gold-500/20"
+                      : "border-gold-700/30 bg-night-900/60 hover:border-gold-600/50"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-base">{stat.icon}</span>
+                    <span
+                      className={`text-[11px] font-bold tabular-nums ${
+                        stat.isComplete ? "text-emerald-400" : "text-amber-300"
+                      }`}
+                    >
+                      {stat.done}/{stat.total}
+                    </span>
+                  </div>
+                  <span className="mt-1 truncate font-display text-[11px] font-semibold text-ivory">
+                    {stat.label.split(" ")[0]}
+                  </span>
+                  <span className="text-[11px] text-plum-300">
+                    {stat.isComplete ? "Completado ✓" : `Faltan ${stat.pending}`}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {/* Guía desplegable de cartas pendientes con clic directo para seleccionar */}
+            {showPendingGuide && missingCards.length > 0 && (
+              <div className="mt-4 rounded-xl border border-amber-500/40 bg-night-900/95 p-3.5 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-display text-[11px] font-bold uppercase tracking-[0.18em] text-amber-300">
+                    Cartas pendientes ({missingCards.length}) · Pulsa cualquiera para cargarla en el taller
+                  </p>
+                  <span className="text-xs italic text-parch/80">
+                    Haz clic para seleccionarla y subir su arte
+                  </span>
+                </div>
+                <div className="mt-3 flex max-h-56 flex-wrap gap-2 overflow-y-auto pr-1">
+                  {missingCards.map((c) => {
+                    const r = resolveCard(c);
+                    const isCurrent = c.id === baseCard.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-pressed={isCurrent}
+                        onClick={() => {
+                          setSelectedCardId(c.id);
+                          focusCardInStudio(c.id);
+                        }}
+                        className={`group inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition-all ${
+                          isCurrent
+                            ? "border-amber-400 bg-amber-400/25 text-amber-200 ring-1 ring-amber-400"
+                            : "border-gold-700/40 bg-night-800/80 text-parch hover:border-gold-400 hover:text-gold-200"
+                        }`}
+                      >
+                        <span className="font-display text-[11px] font-bold text-gold-400">
+                          {c.numeral}
+                        </span>
+                        <span className="font-medium">{r.name}</span>
+                        {isCurrent && <span className="text-[11px] text-amber-300">● activa</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        </Reveal>
+
         {/* Carrusel táctil de cartas para elegir rápidamente en móvil y escritorio */}
-        <Reveal delay={100} className="mt-8">
+        <Reveal delay={100} className="mt-6">
           <div className="flex items-center gap-2 overflow-x-auto pb-2 no-scrollbar">
             {(
               [
                 ["custom", `Personalizadas (${customizedCount})`],
-                ["copas", "Aguas · Copas"],
-                ["oros", "Raíces · Oros"],
+                ["missing", `Por ilustrar (${missingCards.length})`],
                 ["major", "Arcanos Mayores"],
-                ["espadas", "Espadas"],
-                ["bastos", "Bastos"],
+                ["copas", "Agua · Copas"],
+                ["bastos", "Fuego · Bastos"],
+                ["oros", "Tierra · Oros"],
+                ["espadas", "Viento · Espadas"],
               ] as const
             ).map(([key, label]) => {
               const active = suitFilter === key;
+              const isMissingTab = key === "missing";
               return (
                 <button
                   key={key}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setSuitFilter(key)}
                   className={`min-h-[44px] shrink-0 rounded-xl border px-4 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.16em] transition-colors ${
                     active
-                      ? "border-gold-400 bg-gold-500/20 text-gold-200"
+                      ? isMissingTab
+                        ? "border-amber-400 bg-amber-400/20 text-amber-200"
+                        : "border-gold-400 bg-gold-500/20 text-gold-200"
                       : "border-gold-700/40 bg-night-800/60 text-plum-300 hover:border-gold-500/60 hover:text-gold-300"
                   }`}
                 >
@@ -503,44 +678,55 @@ export default function CustomDeckStudio() {
           </div>
 
           <div className="mt-4 flex gap-3 overflow-x-auto pb-3 pt-1 no-scrollbar">
-            {filteredCards.map((c) => {
-              const resolved = resolveCard(c);
-              const isSelected = c.id === baseCard.id;
-              const hasArt = Boolean(customOverrides[c.id]);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedCardId(c.id);
-                    focusCardInStudio(c.id);
-                  }}
-                  className={`group relative flex w-24 shrink-0 flex-col items-center rounded-xl p-1.5 transition-all sm:w-28 ${
-                    isSelected
-                      ? "bg-gold-500/20 ring-2 ring-gold-400"
-                      : "bg-night-800/50 hover:bg-night-800"
-                  }`}
-                >
-                  <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg">
-                    {stripReady ? (
-                      <CardFace card={c} className="h-full w-full rounded-lg" />
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center rounded-lg border border-gold-700/40 bg-night-900/90 p-2 text-center">
-                        <span className="font-display text-xs font-bold text-gold-400">
-                          {c.numeral}
-                        </span>
-                        <span className="mt-1 line-clamp-2 font-display text-[9px] uppercase tracking-wider text-parch/80">
-                          {resolved.name}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                  <span className="mt-1.5 w-full truncate text-center font-display text-[10px] font-semibold uppercase tracking-[0.1em] text-ivory">
-                    {hasArt && suitFilter !== "custom" ? `✦ ${resolved.name}` : resolved.name}
-                  </span>
-                </button>
-              );
-            })}
+            {filteredCards.length === 0 ? (
+              <div className="flex w-full items-center justify-center rounded-xl border border-gold-700/30 bg-night-900/60 p-6 text-center">
+                <p className="text-sm italic text-parch/80">
+                  {suitFilter === "missing"
+                    ? "¡Enhorabuena! Has completado todas las cartas de esta categoría."
+                    : "No hay cartas que coincidan con este filtro."}
+                </p>
+              </div>
+            ) : (
+              filteredCards.map((c) => {
+                const resolved = resolveCard(c);
+                const isSelected = c.id === baseCard.id;
+                const hasArt = Boolean(customOverrides[c.id]);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    aria-pressed={isSelected}
+                    onClick={() => {
+                      setSelectedCardId(c.id);
+                      focusCardInStudio(c.id);
+                    }}
+                    className={`group relative flex w-24 shrink-0 flex-col items-center rounded-xl p-1.5 transition-all sm:w-28 ${
+                      isSelected
+                        ? "bg-gold-500/20 ring-2 ring-gold-400"
+                        : "bg-night-800/50 hover:bg-night-800"
+                    }`}
+                  >
+                    <div className="relative aspect-[2/3] w-full overflow-hidden rounded-lg">
+                      {stripReady ? (
+                        <CardFace card={c} className="h-full w-full rounded-lg" />
+                      ) : (
+                        <div className="flex h-full w-full flex-col items-center justify-center rounded-lg border border-gold-700/40 bg-night-900/90 p-2 text-center">
+                          <span className="font-display text-xs font-bold text-gold-400">
+                            {c.numeral}
+                          </span>
+                          <span className="mt-1 line-clamp-2 font-display text-[11px] uppercase tracking-wider text-parch/80">
+                            {resolved.name}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                    <span className="mt-1.5 w-full truncate text-center font-display text-[11px] font-semibold uppercase tracking-[0.08em] text-ivory">
+                      {hasArt && suitFilter !== "custom" ? `✦ ${resolved.name}` : resolved.name}
+                    </span>
+                  </button>
+                );
+              })
+            )}
           </div>
         </Reveal>
 
@@ -559,7 +745,7 @@ export default function CustomDeckStudio() {
                 className="h-full w-full rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.65)]"
               />
               {forgedPreviewUrl && (
-                <span className="absolute left-2.5 top-2.5 rounded-md border border-gold-300/70 bg-night-950/90 px-2.5 py-1 font-display text-[9px] font-bold uppercase tracking-[0.18em] text-gold-300">
+                <span className="absolute left-2.5 top-2.5 rounded-md border border-gold-300/70 bg-night-950/90 px-2.5 py-1 font-display text-[11px] font-bold uppercase tracking-[0.16em] text-gold-300">
                   Vista previa
                 </span>
               )}
@@ -568,14 +754,14 @@ export default function CustomDeckStudio() {
             <p className="mt-4 text-center font-display text-lg font-bold text-gold-300">
               {draftName.trim() || resolvedCard.name}
             </p>
-            <p className="text-center font-display text-[10px] uppercase tracking-[0.25em] text-plum-300">
+            <p className="text-center font-display text-[11px] uppercase tracking-[0.22em] text-plum-300">
               {suitLabels[baseCard.suit]} · Arcano {baseCard.numeral}
             </p>
 
             {/* Selector de variante incluida para cartas con 2 láminas de autor */}
             {hasAlternateArt(baseCard.id) && AUTHOR_GEMINI_CARDS[baseCard.id] && (
               <div className="mt-3 w-full">
-                <p className="mb-1.5 text-center font-display text-[9px] font-bold uppercase tracking-[0.2em] text-gold-400">
+                <p className="mb-1.5 text-center font-display text-[11px] font-bold uppercase tracking-[0.18em] text-gold-400">
                   Dos láminas incluidas en tu colección
                 </p>
                 <div
@@ -587,7 +773,7 @@ export default function CustomDeckStudio() {
                     type="button"
                     onClick={() => setCardVariant(baseCard.id, "primary")}
                     aria-pressed={getCardVariant(baseCard.id) === "primary"}
-                    className={`min-h-[40px] rounded-lg px-2.5 py-1.5 font-display text-[9px] font-bold uppercase tracking-[0.13em] transition-colors ${
+                    className={`min-h-[44px] rounded-lg px-2.5 py-1.5 font-display text-[11px] font-bold uppercase tracking-[0.12em] transition-colors ${
                       getCardVariant(baseCard.id) === "primary"
                         ? "bg-gold-500 text-night-950"
                         : "text-plum-300 hover:text-gold-300"
@@ -599,7 +785,7 @@ export default function CustomDeckStudio() {
                     type="button"
                     onClick={() => setCardVariant(baseCard.id, "alt")}
                     aria-pressed={getCardVariant(baseCard.id) === "alt"}
-                    className={`min-h-[40px] rounded-lg px-2.5 py-1.5 font-display text-[9px] font-bold uppercase tracking-[0.13em] transition-colors ${
+                    className={`min-h-[44px] rounded-lg px-2.5 py-1.5 font-display text-[11px] font-bold uppercase tracking-[0.12em] transition-colors ${
                       getCardVariant(baseCard.id) === "alt"
                         ? "bg-gold-500 text-night-950"
                         : "text-plum-300 hover:text-gold-300"
@@ -611,7 +797,7 @@ export default function CustomDeckStudio() {
               </div>
             )}
 
-            <div className="mt-4 grid w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
+            <div className="mt-4 flex flex-col items-center gap-2">
               <button
                 type="button"
                 onClick={() =>
@@ -624,7 +810,7 @@ export default function CustomDeckStudio() {
                     },
                   })
                 }
-                className="min-h-[44px] w-full rounded-xl border border-gold-500/60 bg-night-900/70 px-4 py-2.5 font-display text-[10px] font-bold uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                className="min-h-[44px] w-full rounded-xl bg-gold-500 px-4 py-2 font-display text-[11px] font-bold uppercase tracking-[0.16em] text-night-950 shadow-md shadow-gold-500/15 transition-all hover:bg-gold-400 active:scale-[0.98]"
               >
                 Hablar con el Oráculo sobre esta carta
               </button>
@@ -638,9 +824,9 @@ export default function CustomDeckStudio() {
                       dataUrl: forgedPreviewUrl || draftImageUrl,
                     })
                   }
-                  className="min-h-[44px] w-full rounded-xl border border-gold-700/60 bg-night-950/60 px-4 py-2.5 font-display text-[10px] font-semibold uppercase tracking-[0.18em] text-parch transition-colors hover:border-gold-400 hover:text-gold-300"
+                  className="inline-flex min-h-[44px] items-center px-3 py-1 text-center font-display text-[11px] font-medium uppercase tracking-[0.14em] text-gold-400/90 transition-colors hover:text-gold-200"
                 >
-                  Respaldar lámina en Google Drive
+                  Respaldar lámina en Google Drive →
                 </button>
               )}
             </div>
@@ -648,9 +834,11 @@ export default function CustomDeckStudio() {
 
           {/* Columna derecha: Pestañas de Subida/Edición vs Forja con Gemini */}
           <div className="flex min-w-0 flex-col">
-            <div className="grid grid-cols-2 gap-2 rounded-xl border border-gold-700/45 bg-night-900/80 p-1">
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-gold-700/45 bg-night-900/80 p-1" role="tablist" aria-label="Herramientas del Taller de Láminas">
               <button
                 type="button"
+                role="tab"
+                aria-selected={tab === "collection"}
                 onClick={() => setTab("collection")}
                 className={`min-h-[44px] rounded-lg px-3 py-2 font-display text-[11px] font-bold uppercase tracking-[0.15em] transition-all ${
                   tab === "collection"
@@ -662,6 +850,8 @@ export default function CustomDeckStudio() {
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={tab === "forge"}
                 onClick={() => setTab("forge")}
                 className={`min-h-[44px] rounded-lg px-3 py-2 font-display text-[11px] font-bold uppercase tracking-[0.15em] transition-all ${
                   tab === "forge"
@@ -691,7 +881,7 @@ export default function CustomDeckStudio() {
                 <div>
                   <label
                     htmlFor="studio-card-select"
-                    className="font-display text-[10px] font-bold uppercase tracking-[0.24em] text-plum-300"
+                    className="font-display text-[11px] font-bold uppercase tracking-[0.22em] text-plum-300"
                   >
                     Arcano del mazo (78 cartas)
                   </label>
@@ -713,8 +903,8 @@ export default function CustomDeckStudio() {
                   </select>
                 </div>
 
-                {/* Botones táctiles de subida desde dispositivo o Google Drive */}
-                <div className="grid gap-3 sm:grid-cols-2">
+                {/* Acción de subida: 1 botón principal y enlace discreto para Google Drive */}
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <input
                     ref={fileInputRef}
                     type="file"
@@ -725,16 +915,16 @@ export default function CustomDeckStudio() {
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-gold-500 px-4 py-3 font-display text-[11px] font-bold uppercase tracking-[0.18em] text-night-950 transition-all hover:brightness-110 active:scale-[0.98]"
+                    className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-gold-500 px-5 py-2.5 font-display text-[11px] font-bold uppercase tracking-[0.18em] text-night-950 shadow-md shadow-gold-500/15 transition-all hover:bg-gold-400 active:scale-[0.98]"
                   >
-                    Subir imagen desde móvil / PC
+                    Subir lámina desde tu dispositivo
                   </button>
                   <button
                     type="button"
                     onClick={handleOpenDriveImages}
-                    className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-gold-500/60 bg-night-900/80 px-4 py-3 font-display text-[11px] font-bold uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                    className="flex min-h-[44px] items-center justify-center gap-1.5 px-3 py-2 text-center font-display text-[11px] font-medium uppercase tracking-[0.14em] text-gold-400/90 transition-colors hover:text-gold-200"
                   >
-                    Importar desde Google Drive
+                    <span>o desde Google Drive →</span>
                   </button>
                 </div>
 
@@ -742,13 +932,13 @@ export default function CustomDeckStudio() {
                 {drivePickerOpen && (
                   <div className="rounded-xl border border-gold-600/45 bg-night-950/90 p-4">
                     <div className="flex items-center justify-between gap-2">
-                      <p className="font-display text-[10px] font-bold uppercase tracking-[0.22em] text-gold-400">
+                      <p className="font-display text-[11px] font-bold uppercase tracking-[0.2em] text-gold-400">
                         Elige una imagen de tu Google Drive
                       </p>
                       <button
                         type="button"
                         onClick={() => setDrivePickerOpen(false)}
-                        className="min-h-[36px] px-2 font-display text-xs text-plum-300 hover:text-ivory"
+                        className="min-h-[44px] px-3 font-display text-xs text-plum-300 hover:text-ivory"
                       >
                         Cerrar ✕
                       </button>
@@ -775,7 +965,7 @@ export default function CustomDeckStudio() {
                               type="button"
                               disabled={importingFileId === img.id}
                               onClick={() => handleImportDriveImage(img)}
-                              className="min-h-[38px] shrink-0 rounded-lg bg-gold-500 px-3.5 py-1.5 font-display text-[10px] font-bold uppercase tracking-[0.16em] text-night-950 disabled:opacity-50"
+                              className="min-h-[44px] shrink-0 rounded-lg bg-gold-500 px-3.5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.14em] text-night-950 disabled:opacity-50"
                             >
                               {importingFileId === img.id ? "Importando…" : "Usar carta"}
                             </button>
@@ -790,7 +980,7 @@ export default function CustomDeckStudio() {
                   <div>
                     <label
                       htmlFor="card-custom-name"
-                      className="font-display text-[10px] font-bold uppercase tracking-[0.24em] text-plum-300"
+                      className="font-display text-[11px] font-bold uppercase tracking-[0.22em] text-plum-300"
                     >
                       Nombre personalizado
                     </label>
@@ -804,7 +994,7 @@ export default function CustomDeckStudio() {
                   <div>
                     <label
                       htmlFor="card-framing"
-                      className="font-display text-[10px] font-bold uppercase tracking-[0.24em] text-plum-300"
+                      className="font-display text-[11px] font-bold uppercase tracking-[0.22em] text-plum-300"
                     >
                       Encuadre de lámina
                     </label>
@@ -839,7 +1029,7 @@ export default function CustomDeckStudio() {
                 <div>
                   <label
                     htmlFor="card-custom-desc"
-                    className="font-display text-[10px] font-bold uppercase tracking-[0.24em] text-plum-300"
+                    className="font-display text-[11px] font-bold uppercase tracking-[0.22em] text-plum-300"
                   >
                     Significado e intuición personal
                   </label>
@@ -872,9 +1062,10 @@ export default function CustomDeckStudio() {
               </form>
             ) : (
               <form onSubmit={handleForgeSubmit} className="mt-5 space-y-4">
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label="Modo de forja">
                   <button
                     type="button"
+                    aria-pressed={forgeMode === "create"}
                     onClick={() => setForgeMode("create")}
                     className={`min-h-[44px] rounded-xl border px-3 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.15em] transition-colors ${
                       forgeMode === "create"
@@ -886,6 +1077,7 @@ export default function CustomDeckStudio() {
                   </button>
                   <button
                     type="button"
+                    aria-pressed={forgeMode === "edit"}
                     onClick={() => setForgeMode("edit")}
                     className={`min-h-[44px] rounded-xl border px-3 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.15em] transition-colors ${
                       forgeMode === "edit"
@@ -898,13 +1090,13 @@ export default function CustomDeckStudio() {
                 </div>
 
                 <div>
-                  <span className="font-display text-[10px] font-bold uppercase tracking-[0.24em] text-plum-300">
+                  <span className="font-display text-[11px] font-bold uppercase tracking-[0.22em] text-plum-300">
                     Estilo artístico del mazo
                   </span>
-                  <div className="mt-1.5 grid gap-2 sm:grid-cols-3">
+                  <div className="mt-1.5 grid gap-2 sm:grid-cols-3" role="group" aria-label="Estilo artístico del mazo">
                     {(
                       [
-                        ["celtic-arcana", "Celta · Aguas y Raíces"],
+                        ["celtic-arcana", "Celta · Autor"],
                         ["midnight-gold", "Oro y Medianoche"],
                         ["free", "Estilo libre"],
                       ] as const
@@ -912,8 +1104,9 @@ export default function CustomDeckStudio() {
                       <button
                         key={key}
                         type="button"
+                        aria-pressed={stylePreset === key}
                         onClick={() => setStylePreset(key)}
-                        className={`min-h-[44px] rounded-xl border px-3 py-2 font-display text-[10px] font-bold uppercase tracking-[0.14em] transition-colors ${
+                        className={`min-h-[44px] rounded-xl border px-3 py-2 font-display text-[11px] font-bold uppercase tracking-[0.13em] transition-colors ${
                           stylePreset === key
                             ? "border-gold-400 bg-gold-500 text-night-950"
                             : "border-gold-700/45 bg-night-900/60 text-plum-300 hover:text-gold-300"
@@ -928,7 +1121,7 @@ export default function CustomDeckStudio() {
                 <div>
                   <label
                     htmlFor="forge-prompt"
-                    className="font-display text-[10px] font-bold uppercase tracking-[0.24em] text-plum-300"
+                    className="font-display text-[11px] font-bold uppercase tracking-[0.22em] text-plum-300"
                   >
                     {forgeMode === "edit"
                       ? `Instrucción para transformar «${draftName || resolvedCard.name}»`

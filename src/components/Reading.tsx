@@ -1,5 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, Gamepad2, Mic, Sparkles } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  Cloud,
+  Copy,
+  Download,
+  Gamepad2,
+  MessageCircle,
+  Mic,
+  Share2,
+  Sparkles,
+} from "lucide-react";
 import {
   shuffle,
   type DrawnCard,
@@ -17,21 +28,91 @@ import {
   type SpreadReadingResult,
   type SpreadSchemaId,
 } from "../lib/spreadReading";
+import {
+  generateWhatsAppShareUrl,
+  shareOrDownloadStoryImage,
+} from "../lib/shareStoryCard";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useCustomDeck } from "../context/CustomDeckContext";
 import { useAccess } from "../context/AccessContext";
+import { useStardust } from "../context/StardustContext";
 import {
   ASYNC_READING_PLAN,
   DIGITAL_PASS_PLAN,
   formatEuroPrice,
 } from "../lib/accessQuota";
+import { buildElenaCheckoutTopic } from "../lib/cycleEvolution";
 import {
   buildCompletedThreeCardReading,
   type CompletedTarotReading,
 } from "../services/readingSheetExportService";
+import {
+  formatReadingAsTxt,
+  triggerTextFileDownload,
+} from "../lib/bookingCalendar";
 import CardBack from "./CardBack";
 import CardFace from "./CardFace";
 import Reveal, { GoldRule } from "./Reveal";
+
+const CATEGORIZED_QUICK_INTENTIONS: Array<{
+  icon: string;
+  category: string;
+  prompt: string;
+  spread: SpreadSchemaId;
+}> = [
+  {
+    icon: "💛",
+    category: "Amor & Vínculo",
+    prompt: "¿Qué necesita nuestro vínculo para crecer desde la calma y la verdad?",
+    spread: "amor",
+  },
+  {
+    icon: "💼",
+    category: "Trabajo & Rumbo",
+    prompt: "¿Hacia qué oportunidad se abre mi sendero si actúo con calma?",
+    spread: "tiempo",
+  },
+  {
+    icon: "🌿",
+    category: "Sanación Interior",
+    prompt: "¿Cómo desbloquear mi energía creativa y llevar mi propósito a tierra?",
+    spread: "brujula",
+  },
+  {
+    icon: "✨",
+    category: "Consejo del Día",
+    prompt: "¿Cuál es la medicina o actitud que mi espíritu necesita escuchar hoy?",
+    spread: "consejo",
+  },
+];
+
+const SUGGESTED_INTENTIONS: Record<SpreadSchemaId, string[]> = {
+  tiempo: [
+    "¿Cómo evoluciona este ciclo en las próximas semanas?",
+    "¿Qué semilla del pasado debo honrar y qué debo soltar?",
+    "¿Hacia qué oportunidad se abre mi sendero si actúo con calma?",
+  ],
+  amor: [
+    "¿Qué necesita nuestro vínculo para crecer desde la calma y la verdad?",
+    "¿Qué silencios o expectativas no dichas pesan entre los dos?",
+    "¿Cómo encontrar armonía sin perderme a mí mismo?",
+  ],
+  decision: [
+    "¿Qué me aporta dar este salto frente a mantener mi rumbo actual?",
+    "¿Desde qué miedo o anhelo inconsciente estoy decidiendo?",
+    "¿Cuál es el criterio ético que me traerá mayor serenidad?",
+  ],
+  brujula: [
+    "¿Cómo desbloquear mi energía creativa y llevar mi propósito a tierra?",
+    "¿Qué contradicción hay hoy entre lo que pienso y lo que siento?",
+    "¿Cuál es el primer paso terrenal que debo dar sin aplazar?",
+  ],
+  consejo: [
+    "¿En qué actitud debo apoyarme hoy ante este reto?",
+    "¿Qué verdad me niego a ver en este momento?",
+    "¿Cuál es la medicina que mi espíritu necesita escuchar hoy?",
+  ],
+};
 
 type Phase = "idle" | "shuffling" | "cutting" | "picking" | "revealing" | "done";
 
@@ -39,6 +120,7 @@ export default function Reading() {
   const [spreadId, setSpreadId] = useState<SpreadSchemaId>("tiempo");
   const [poolMode, setPoolMode] = useState<DeckPoolMode>("illustrated");
   const [allowReversed, setAllowReversed] = useState<boolean>(true);
+  const [showAdvancedSettings, setShowAdvancedSettings] = useState(false);
 
   const [phase, setPhase] = useState<Phase>("idle");
   const [question, setQuestion] = useState("");
@@ -58,10 +140,17 @@ export default function Reading() {
   const [unlockName, setUnlockName] = useState("");
   const [unlockError, setUnlockError] = useState("");
   const [unlockSuccessMsg, setUnlockSuccessMsg] = useState("");
+  const [showPassRecovery, setShowPassRecovery] = useState(false);
+  const [recoveryEmail, setRecoveryEmail] = useState("");
+  const [recoveryFeedback, setRecoveryFeedback] = useState("");
+  const [recoveringPass, setRecoveringPass] = useState(false);
+  const [showGoogleSyncOptions, setShowGoogleSyncOptions] = useState(false);
 
   const timers = useRef<number[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const recordedReadingIdsRef = useRef<Set<string>>(new Set());
+  const slotRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const { burstFromClick, burstAtElement } = useStardust();
 
   const {
     resolvedDeck,
@@ -77,6 +166,7 @@ export default function Reading() {
     checkSpreadAccess,
     recordCompletedSpread,
     unlockWithEmail,
+    restorePassByEmail,
     openCheckout,
   } = useAccess();
 
@@ -127,6 +217,8 @@ export default function Reading() {
     timers.current.forEach(clearTimeout);
     timers.current = [];
     abortRef.current?.abort();
+    fetchedReadingIdRef.current = "";
+    setLoadingAiReading(false);
     setPickedIdx([]);
     setDrawnRaw([]);
     setFlippedCount(0);
@@ -155,6 +247,8 @@ export default function Reading() {
     timers.current.forEach(clearTimeout);
     timers.current = [];
     abortRef.current?.abort();
+    fetchedReadingIdRef.current = "";
+    setLoadingAiReading(false);
 
     setPickedIdx([]);
     setDrawnRaw([]);
@@ -192,7 +286,19 @@ export default function Reading() {
     );
   };
 
-  const handleCutDeck = (pileIndex: 0 | 1 | 2) => {
+  const handleReadingPassRecovery = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRecoveringPass(true);
+    const res = await restorePassByEmail(recoveryEmail);
+    setRecoveringPass(false);
+    setRecoveryFeedback(res.message);
+  };
+
+  const handleCutDeck = (
+    pileIndex: 0 | 1 | 2,
+    e?: React.MouseEvent<HTMLButtonElement>
+  ) => {
+    if (e) burstFromClick(e, "soft");
     const cut = cutDeckThreePiles(shuffledDeck, pileIndex);
     setSpread(cut.slice(0, 12));
     setPhase("picking");
@@ -203,8 +309,9 @@ export default function Reading() {
     setPhase("picking");
   };
 
-  const pickCard = (idx: number) => {
+  const pickCard = (idx: number, e?: React.MouseEvent<HTMLButtonElement>) => {
     if (phase !== "picking" || pickedIdx.includes(idx)) return;
+    if (e) burstFromClick(e, "pick");
     const nextPicked = [...pickedIdx, idx];
     setPickedIdx(nextPicked);
     const reversed = allowReversed ? Math.random() < 0.3 : false;
@@ -218,7 +325,10 @@ export default function Reading() {
       later(() => {
         setPhase("revealing");
         nextDrawn.forEach((_, i) =>
-          later(() => setFlippedCount(i + 1), 260 + i * 550)
+          later(() => {
+            setFlippedCount(i + 1);
+            burstAtElement(slotRefs.current[i], "reveal");
+          }, 260 + i * 550)
         );
         later(() => {
           const finishDate = new Date();
@@ -270,10 +380,15 @@ export default function Reading() {
     return Object.entries(counts).filter(([, c]) => c > 0);
   }, [drawn]);
 
+  const fetchedReadingIdRef = useRef<string>("");
+
   // Enriquecer con interpretación en vivo del servidor cuando se revela la tirada
   useEffect(() => {
     if (phase !== "done" || drawn.length !== targetCount || !readingId) return;
+    if (fetchedReadingIdRef.current === readingId) return;
+    fetchedReadingIdRef.current = readingId;
 
+    let settled = false;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -292,7 +407,7 @@ export default function Reading() {
       .then(async (res) => {
         if (!res.ok) return;
         const data = (await res.json()) as SpreadReadingResult;
-        if (data?.synthesis) {
+        if (data?.synthesis && !controller.signal.aborted) {
           setAiReading(data);
         }
       })
@@ -301,11 +416,18 @@ export default function Reading() {
       })
       .finally(() => {
         if (!controller.signal.aborted) {
+          settled = true;
           setLoadingAiReading(false);
         }
       });
 
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (!settled) {
+        fetchedReadingIdRef.current = "";
+        setLoadingAiReading(false);
+      }
+    };
   }, [activeSchema.positions, drawn, phase, question, readingId, spreadId, targetCount]);
 
   const activeSynthesisResult = aiReading ?? deterministicReading;
@@ -353,136 +475,301 @@ export default function Reading() {
   const currentReceipt = readingId ? exportReceipts[readingId] : undefined;
   const isExporting = Boolean(readingId && exportingReadingId === readingId);
 
+  const [copiedReading, setCopiedReading] = useState(false);
+
+  const handleCopyReading = async () => {
+    if (!activeSynthesisResult) return;
+    const alchemyLine = elementalAlchemy
+      .map(([elem, cnt]) => `${elem}: ${cnt}/${targetCount}`)
+      .join(" · ");
+
+    const cardsDetails = drawn
+      .map((d, i) => {
+        const eso = getCardEsotericProfile(d.card);
+        const orientation = d.reversed ? "Invertida" : "Al derecho";
+        return `• ${activeSchema.positions[i]}: ${d.card.name} (${orientation}) — ${eso.correspondence}\n  «${d.card.description}»`;
+      })
+      .join("\n\n");
+
+    const text = [
+      `🔮 Lectura de Tarot en Arcana · ${activeSchema.name}`,
+      question ? `Pregunta: «${question}»` : null,
+      completedReading
+        ? `Fecha: ${completedReading.displayDate} · Luna: ${completedReading.moonPhaseName}`
+        : null,
+      alchemyLine ? `Alquimia elemental: ${alchemyLine}` : null,
+      ``,
+      `✦ Síntesis del Oráculo:`,
+      `${activeSynthesisResult.headline}`,
+      `${activeSynthesisResult.synthesis}`,
+      ``,
+      `✦ Cartas reveladas:`,
+      cardsDetails,
+      ``,
+      `✦ Consejo y acción:`,
+      `${activeSynthesisResult.actionAdvice}`,
+      `Pregunta espejo: «${activeSynthesisResult.mirrorPrompt}»`,
+      ``,
+      typeof window !== "undefined" ? window.location.origin : "https://arcana-tarot.app",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedReading(true);
+      window.setTimeout(() => setCopiedReading(false), 2400);
+    } catch {
+      // ignore
+    }
+  };
+
+  const [isGeneratingStory, setIsGeneratingStory] = useState(false);
+  const [storyFeedbackMsg, setStoryFeedbackMsg] = useState("");
+
+  const handleShareWhatsApp = () => {
+    if (!activeSynthesisResult) return;
+    const url = generateWhatsAppShareUrl({
+      spreadName: activeSchema.name,
+      question: question.trim() || undefined,
+      drawnCards: drawn,
+      headline: activeSynthesisResult.headline,
+      synthesis: activeSynthesisResult.synthesis,
+      actionAdvice: activeSynthesisResult.actionAdvice,
+      originUrl: typeof window !== "undefined" ? window.location.origin : undefined,
+    });
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const handleShareOrDownloadStory = async () => {
+    if (!activeSynthesisResult || isGeneratingStory) return;
+    setIsGeneratingStory(true);
+    setStoryFeedbackMsg("");
+    try {
+      const res = await shareOrDownloadStoryImage({
+        spreadName: activeSchema.name,
+        question: question.trim() || undefined,
+        drawnCards: drawn,
+        headline: activeSynthesisResult.headline,
+        synthesis: activeSynthesisResult.synthesis,
+        actionAdvice: activeSynthesisResult.actionAdvice,
+      });
+      if (res.downloaded) {
+        setStoryFeedbackMsg("✓ Ficha para Stories descargada (1080x1920)");
+        window.setTimeout(() => setStoryFeedbackMsg(""), 3500);
+      }
+    } catch {
+      // Ignorar si el usuario canceló
+    } finally {
+      setIsGeneratingStory(false);
+    }
+  };
+
+  const handleDownloadReadingTxt = () => {
+    if (!activeSynthesisResult) return;
+    const content = formatReadingAsTxt({
+      spreadName: activeSchema.name,
+      question,
+      displayDate: completedReading?.displayDate,
+      moonPhaseName: completedReading?.moonPhaseName,
+      positions: activeSchema.positions,
+      drawnCards: drawn,
+      headline: activeSynthesisResult.headline,
+      synthesis: activeSynthesisResult.synthesis,
+      alchemyNote: activeSynthesisResult.alchemyNote,
+      actionAdvice: activeSynthesisResult.actionAdvice,
+      mirrorPrompt: activeSynthesisResult.mirrorPrompt,
+      personalNotes,
+    });
+    const stamp = new Date().toISOString().slice(0, 10);
+    triggerTextFileDownload(`lectura-arcana-${stamp}.txt`, content);
+  };
+
   return (
-    <section id="tirada" className="relative py-16 sm:py-24 md:py-28">
+    <section id="tirada" className="relative scroll-mt-20 py-16 sm:py-24 md:py-28">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(217,179,108,0.08),transparent_55%)]" />
       <div className="relative mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <Reveal>
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="max-w-2xl">
-              <p className="font-display text-xs font-semibold tracking-[0.2em] text-gold-400">
-                02. La Mesa de Consulta
-              </p>
-              <h2 className="mt-2 font-display text-3xl font-bold text-ivory [text-wrap:balance] sm:text-4xl md:text-5xl">
-                Elige tu tirada y formula tu pregunta
-              </h2>
-            </div>
-
-            <button
-              type="button"
-              onClick={openGame}
-              className="inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-gold-500/50 bg-night-900/85 px-4 py-2 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
-            >
-              <Gamepad2 className="h-4 w-4" />
-              Tirar caminando en 3D
-            </button>
+          <div className="max-w-2xl">
+            <p className="font-display text-xs font-semibold tracking-[0.2em] text-gold-400">
+              02. La Mesa de Consulta
+            </p>
+            <h2 className="mt-2 font-display text-3xl font-bold text-ivory [text-wrap:balance] sm:text-4xl md:text-5xl">
+              Formula tu pregunta y consulta el oráculo
+            </h2>
+            <p className="mt-2 text-base italic text-parch/90">
+              Elige un tema rápido o escribe tu inquietud para iniciar la lectura.
+            </p>
           </div>
 
-          {/* Selector de esquema de tirada (5 tiradas reales) */}
-          <div className="mt-7">
-            <p className="mb-2.5 text-sm italic text-plum-300">
-              1. Escoge el esquema que mejor abraza tu consulta de hoy:
-            </p>
-            <div
-              className="no-scrollbar -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0"
-              role="group"
-              aria-label="Esquema de tirada"
+          {/* Pregunta + Temas rápidos + Ajustes colapsables */}
+          <div className="mt-6 rounded-2xl border border-gold-700/35 bg-night-900/65 p-5 sm:p-6">
+            <label
+              htmlFor="reading-question"
+              className="block font-display text-xs font-bold tracking-[0.16em] text-gold-400"
             >
-              {SPREAD_SCHEMAS.map((schema) => {
-                const isSelected = schema.id === spreadId;
+              Tu pregunta o intención concreta
+            </label>
+
+            {/* Chips de Preguntas Rápidas en 1 clic */}
+            <div className="mt-2.5 mb-3 flex flex-wrap items-center gap-2">
+              {CATEGORIZED_QUICK_INTENTIONS.map((item) => {
+                const isActive = question === item.prompt;
                 return (
                   <button
-                    key={schema.id}
+                    key={item.category}
                     type="button"
-                    aria-pressed={isSelected}
-                    onClick={() => handleSelectSpread(schema.id)}
-                    className={`min-h-[42px] shrink-0 whitespace-nowrap rounded-xl border px-4 py-2 font-display text-[11px] font-semibold uppercase tracking-wider transition-colors ${
-                      isSelected
-                        ? "border-gold-400 bg-gold-500 text-night-950"
-                        : "border-gold-700/45 bg-night-900/75 text-parch hover:border-gold-500/70 hover:text-gold-300"
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      setQuestion(item.prompt);
+                      handleSelectSpread(item.spread);
+                    }}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs transition-colors ${
+                      isActive
+                        ? "border-gold-400 bg-gold-500/25 text-gold-200 shadow-sm"
+                        : "border-gold-700/40 bg-night-950/70 text-plum-300 hover:border-gold-500/70 hover:text-ivory"
                     }`}
                   >
-                    {schema.shortLabel}
+                    <span aria-hidden="true">{item.icon}</span>
+                    <span className="font-semibold">{item.category}</span>
                   </button>
                 );
               })}
             </div>
-            <p className="mt-2.5 text-base italic text-parch sm:text-lg">
-              <strong className="not-italic text-gold-300">
-                {activeSchema.name}:
-              </strong>{" "}
-              {activeSchema.subtitle}
-            </p>
-            <p className="mt-1.5 text-sm italic text-gold-300/90 tabular-nums">
-              {spreadAccess.statusText}
-            </p>
-          </div>
 
-          {/* Pregunta + ajustes rituales de mazo e invertidas */}
-          <div className="mt-6 grid grid-cols-1 gap-5 rounded-2xl border border-gold-700/35 bg-night-900/65 p-5 sm:p-6 lg:grid-cols-[1.25fr_0.95fr] lg:items-end">
-            <div className="min-w-0">
-              <label
-                htmlFor="reading-question"
-                className="block font-display text-xs font-bold tracking-[0.16em] text-gold-400"
-              >
-                Tu pregunta o intención concreta
-              </label>
+            <div className="relative">
               <input
                 id="reading-question"
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 placeholder={`Ej. ${activeSchema.sampleQuestion}`}
-                className="mt-2 min-h-[46px] w-full rounded-xl border border-gold-700/50 bg-night-950/90 px-4 py-2.5 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
+                className="min-h-[48px] w-full rounded-xl border border-gold-700/50 bg-night-950/90 px-4 py-2.5 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              {/* Selector Mazo Ilustrado vs Completo (78) */}
-              <div
-                className="inline-flex rounded-xl border border-gold-700/45 bg-night-950/85 p-1"
-                role="group"
-                aria-label="Cartas en juego"
-              >
-                <button
-                  type="button"
-                  onClick={() => setPoolMode("illustrated")}
-                  aria-pressed={poolMode === "illustrated"}
-                  className={`min-h-[38px] whitespace-nowrap rounded-lg px-3 py-1.5 font-display text-xs font-semibold tracking-wider transition-colors ${
-                    poolMode === "illustrated"
-                      ? "bg-gold-500 text-night-950"
-                      : "text-plum-300 hover:text-gold-300"
-                  }`}
-                >
-                  Ilustradas ({customizedCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPoolMode("full")}
-                  aria-pressed={poolMode === "full"}
-                  className={`min-h-[38px] whitespace-nowrap rounded-lg px-3 py-1.5 font-display text-xs font-semibold tracking-wider transition-colors ${
-                    poolMode === "full"
-                      ? "bg-gold-500 text-night-950"
-                      : "text-plum-300 hover:text-gold-300"
-                  }`}
-                >
-                  78 cartas
-                </button>
+            {/* Enlace discreto para desplegar ajustes avanzados sin abrumar */}
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3 border-t border-gold-700/20 pt-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-xs italic text-plum-300">
+                  <span className="font-medium not-italic text-gold-300">{activeSchema.name}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{poolMode === "illustrated" ? `${customizedCount} cartas ilustradas` : "78 cartas"}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{allowReversed ? "Invertidas: Sí" : "Solo al derecho"}</span>
+                </div>
+                <p className="mt-1 text-sm italic text-parch/85">
+                  {activeSchema.subtitle}
+                </p>
               </div>
 
-              {/* Conmutador de cartas invertidas */}
               <button
                 type="button"
-                onClick={() => setAllowReversed((r) => !r)}
-                aria-pressed={allowReversed}
-                className={`min-h-[46px] shrink-0 whitespace-nowrap rounded-xl border px-3.5 py-2 font-display text-xs font-semibold tracking-wider transition-colors ${
-                  allowReversed
-                    ? "border-gold-500/60 bg-night-950/85 text-gold-300"
-                    : "border-gold-700/45 bg-night-950/60 text-plum-300 hover:text-ivory"
-                }`}
+                aria-expanded={showAdvancedSettings}
+                aria-controls="reading-advanced-settings"
+                onClick={() => setShowAdvancedSettings((v) => !v)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-gold-700/40 bg-night-950/60 px-3.5 py-1.5 text-xs font-semibold text-gold-300 transition-colors hover:border-gold-500 hover:text-gold-200"
               >
-                {allowReversed ? "Invertidas: Sí" : "Solo al derecho"}
+                <span>Ajustes de tirada</span>
+                <span className="text-xs" aria-hidden="true">{showAdvancedSettings ? "▲" : "▼"}</span>
               </button>
             </div>
+
+            {/* Panel plegable de ajustes técnicos */}
+            {showAdvancedSettings && (
+              <div
+                id="reading-advanced-settings"
+                className="mt-4 space-y-4 rounded-xl border border-gold-600/30 bg-night-950/80 p-4"
+              >
+                <div>
+                  <p className="mb-2 font-display text-xs font-bold uppercase tracking-[0.16em] text-gold-400">
+                    Esquema de tirada:
+                  </p>
+                  <div
+                    className="flex flex-wrap gap-2"
+                    role="group"
+                    aria-label="Esquema de tirada"
+                  >
+                    {SPREAD_SCHEMAS.map((schema) => {
+                      const isSelected = schema.id === spreadId;
+                      return (
+                        <button
+                          key={schema.id}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => handleSelectSpread(schema.id)}
+                          className={`min-h-[44px] whitespace-nowrap rounded-lg border px-3 py-1.5 font-display text-xs font-semibold tracking-wider transition-colors ${
+                            isSelected
+                              ? "border-gold-400 bg-gold-500 font-bold text-night-950"
+                              : "border-gold-700/45 bg-night-900/75 text-parch hover:border-gold-500/70 hover:text-gold-300"
+                          }`}
+                        >
+                          {schema.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-2 text-sm italic text-parch/90">
+                    {activeSchema.subtitle} · <span className="text-gold-300">{spreadAccess.statusText}</span>
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 border-t border-gold-700/20 pt-3">
+                  <div>
+                    <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-plum-300">
+                      Baraja:
+                    </span>
+                    <div
+                      className="inline-flex rounded-lg border border-gold-700/45 bg-night-900 p-0.5"
+                      role="group"
+                      aria-label="Selección de baraja"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={poolMode === "illustrated"}
+                        onClick={() => setPoolMode("illustrated")}
+                        className={`min-h-[40px] rounded-md px-3 py-1 text-xs transition-colors ${
+                          poolMode === "illustrated"
+                            ? "bg-gold-500 font-semibold text-night-950"
+                            : "text-plum-300 hover:text-gold-300"
+                        }`}
+                      >
+                        Ilustradas ({customizedCount})
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={poolMode === "full"}
+                        onClick={() => setPoolMode("full")}
+                        className={`min-h-[40px] rounded-md px-3 py-1 text-xs transition-colors ${
+                          poolMode === "full"
+                            ? "bg-gold-500 font-semibold text-night-950"
+                            : "text-plum-300 hover:text-gold-300"
+                        }`}
+                      >
+                        78 cartas
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <span className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-plum-300">
+                      Orientación:
+                    </span>
+                    <button
+                      type="button"
+                      aria-pressed={allowReversed}
+                      onClick={() => setAllowReversed((r) => !r)}
+                      className={`min-h-[44px] rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                        allowReversed
+                          ? "border-gold-500/60 bg-night-900 text-gold-300"
+                          : "border-gold-700/40 bg-night-900/60 text-plum-300 hover:text-ivory"
+                      }`}
+                    >
+                      {allowReversed ? "Invertidas: Sí" : "Solo al derecho"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </Reveal>
 
@@ -503,6 +790,9 @@ export default function Reading() {
                   {pos}
                 </span>
                 <div
+                  ref={(el) => {
+                    slotRefs.current[i] = el;
+                  }}
                   className={`card3d aspect-[2/3] w-full max-w-[196px] ${
                     isFlipped && d ? "flipped" : ""
                   }`}
@@ -533,16 +823,31 @@ export default function Reading() {
                     </div>
                     {d && (
                       <div className="card3d-face card3d-front">
-                        <div
-                          className={`h-full w-full ${
-                            d.reversed ? "rotate-180" : ""
-                          }`}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            burstFromClick(e, "soft");
+                            document
+                              .getElementById(`reading-card-detail-${i}`)
+                              ?.scrollIntoView({
+                                behavior: "smooth",
+                                block: "nearest",
+                              });
+                          }}
+                          aria-label={`Contemplar ${d.card.name} en el desglose de lectura`}
+                          className="group block h-full w-full cursor-pointer rounded-xl text-left transition-transform duration-200 hover:scale-[1.02] active:scale-[0.98] sm:rounded-[14px]"
                         >
-                          <CardFace
-                            card={d.card}
-                            className="h-full w-full rounded-xl shadow-[0_14px_26px_rgba(0,0,0,0.55)] sm:rounded-[14px]"
-                          />
-                        </div>
+                          <div
+                            className={`h-full w-full ${
+                              d.reversed ? "rotate-180" : ""
+                            }`}
+                          >
+                            <CardFace
+                              card={d.card}
+                              className="arcana-card-shadow h-full w-full rounded-xl transition-shadow duration-200 group-hover:shadow-[0_18px_38px_rgba(217,177,95,0.34)] sm:rounded-[14px]"
+                            />
+                          </div>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -669,7 +974,7 @@ export default function Reading() {
 
                   <button
                     type="submit"
-                    className="flex min-h-[48px] w-full items-center justify-center whitespace-nowrap rounded-xl bg-gold-500 px-6 py-3 font-display text-xs font-bold uppercase tracking-[0.16em] text-night-950 transition-colors hover:bg-gold-400"
+                    className="flex min-h-[48px] w-full items-center justify-center rounded-xl bg-gold-500 px-6 py-3 text-center font-display text-xs font-bold uppercase leading-snug tracking-[0.16em] text-night-950 transition-colors hover:bg-gold-400 sm:whitespace-nowrap"
                   >
                     Desbloquear 2.ª tirada gratis
                   </button>
@@ -679,7 +984,7 @@ export default function Reading() {
                   <button
                     type="button"
                     onClick={() => handleSelectSpread("consejo")}
-                    className="mt-4 min-h-[40px] text-sm italic text-gold-300 underline decoration-gold-600/50 underline-offset-4 hover:text-gold-200"
+                    className="mt-4 min-h-[44px] text-sm italic text-gold-300 underline decoration-gold-600/50 underline-offset-4 hover:text-gold-200"
                   >
                     O sacar ahora mi Consejo gratuito de 1 carta de hoy →
                   </button>
@@ -697,11 +1002,11 @@ export default function Reading() {
                 <h3 className="mt-2 font-display text-2xl font-bold text-ivory [text-wrap:balance]">
                   {spreadAccess.reason === "daily_single_exhausted"
                     ? "Has completado tu Consejo rápido de hoy"
-                    : "Has completado tus lecturas profundas de cortesía de esta semana"}
+                    : "Has completado tu cortesía profunda de esta lunación"}
                 </h3>
                 <p className="mt-2.5 text-base italic leading-relaxed text-parch">
                   {spreadAccess.nextResetLabel
-                    ? `Tu próxima lectura gratuita se abre el ${spreadAccess.nextResetLabel}. `
+                    ? `Tu próxima lectura gratuita se abre en ${spreadAccess.nextResetLabel}. `
                     : ""}
                   Si tu momento vital pide seguir consultando hoy sin límite,
                   activa el Pase Digital de 30 días o encarga una lectura
@@ -712,14 +1017,20 @@ export default function Reading() {
                   <button
                     type="button"
                     onClick={() => openCheckout(DIGITAL_PASS_PLAN)}
-                    className="inline-flex min-h-[48px] items-center justify-center whitespace-nowrap rounded-xl bg-gold-500 px-5 py-3 font-display text-xs font-bold uppercase tracking-[0.15em] text-night-950 transition-colors hover:bg-gold-400"
+                    className="inline-flex min-h-[48px] items-center justify-center rounded-xl bg-gold-500 px-5 py-3 text-center font-display text-xs font-bold uppercase leading-snug tracking-[0.15em] text-night-950 transition-colors hover:bg-gold-400 sm:whitespace-nowrap"
                   >
                     Pase 30 días ({formatEuroPrice(DIGITAL_PASS_PLAN.price)})
                   </button>
                   <button
                     type="button"
-                    onClick={() => openCheckout(ASYNC_READING_PLAN)}
-                    className="inline-flex min-h-[48px] items-center justify-center whitespace-nowrap rounded-xl border border-gold-500/60 px-5 py-3 font-display text-xs font-bold uppercase tracking-[0.15em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                    onClick={() =>
+                      openCheckout(ASYNC_READING_PLAN, {
+                        prefillTopic: question.trim()
+                          ? buildElenaCheckoutTopic({ question })
+                          : undefined,
+                      })
+                    }
+                    className="inline-flex min-h-[48px] items-center justify-center rounded-xl border border-gold-500/60 px-5 py-3 text-center font-display text-xs font-bold uppercase leading-snug tracking-[0.15em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 sm:whitespace-nowrap"
                   >
                     Audio de Elena ({formatEuroPrice(ASYNC_READING_PLAN.price)})
                   </button>
@@ -729,16 +1040,61 @@ export default function Reading() {
                   <button
                     type="button"
                     onClick={() => handleSelectSpread("consejo")}
-                    className="mt-4 min-h-[40px] text-sm italic text-gold-300 underline decoration-gold-600/50 underline-offset-4 hover:text-gold-200"
+                    className="mt-4 min-h-[44px] text-sm italic text-gold-300 underline decoration-gold-600/50 underline-offset-4 hover:text-gold-200"
                   >
                     Todavía tienes disponible tu Consejo gratuito de 1 carta de hoy →
                   </button>
                 )}
+
+                <div className="mt-4 border-t border-gold-700/25 pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowPassRecovery((v) => !v)}
+                    className="min-h-[40px] text-xs italic text-plum-300 underline decoration-gold-700/40 underline-offset-4 hover:text-gold-300"
+                  >
+                    ¿Ya activaste tu Pase con tu correo? Recuperar acceso →
+                  </button>
+                  {showPassRecovery && (
+                    <form
+                      onSubmit={handleReadingPassRecovery}
+                      className="mt-3 flex flex-col gap-2 sm:flex-row"
+                      noValidate
+                    >
+                      <label htmlFor="reading-pass-recover" className="sr-only">
+                        Correo de tu Pase Digital
+                      </label>
+                      <input
+                        id="reading-pass-recover"
+                        type="email"
+                        value={recoveryEmail}
+                        onChange={(e) => setRecoveryEmail(e.target.value)}
+                        placeholder="tu@correo.com"
+                        className="min-h-[44px] flex-1 rounded-xl border border-gold-700/50 bg-night-950/90 px-3.5 py-2 text-sm text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={recoveringPass}
+                        className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl border border-gold-500/60 px-4 py-2 font-display text-xs font-bold tracking-wider text-gold-300 hover:bg-gold-500 hover:text-night-950 disabled:opacity-60"
+                      >
+                        {recoveringPass ? "Buscando…" : "Recuperar"}
+                      </button>
+                    </form>
+                  )}
+                  {recoveryFeedback && (
+                    <p className="mt-2 text-xs italic text-gold-200" role="status">
+                      {recoveryFeedback}
+                    </p>
+                  )}
+                </div>
               </div>
             )}
 
           {phase === "shuffling" && (
-            <div className="flex flex-col items-center gap-4 py-6 text-center">
+            <div
+              className="flex flex-col items-center gap-4 py-6 text-center"
+              role="status"
+              aria-live="polite"
+            >
               <div className="relative h-24 w-36">
                 {[0, 1, 2, 3].map((i) => (
                   <div
@@ -760,7 +1116,7 @@ export default function Reading() {
               <p className="font-display text-xs font-semibold tracking-[0.2em] text-gold-300 sm:text-sm">
                 Corta el mazo · Elige con qué montón encabezar el abanico
               </p>
-              <div className="mt-5 grid grid-cols-3 gap-4 sm:gap-6">
+              <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-6">
                 {(
                   [
                     [0, "Montón izquierdo"],
@@ -771,14 +1127,14 @@ export default function Reading() {
                   <button
                     key={pileIdx}
                     type="button"
-                    onClick={() => handleCutDeck(pileIdx)}
-                    className="group flex flex-col items-center gap-2 rounded-xl border border-gold-700/40 bg-night-900/70 p-3 transition-transform duration-200 hover:-translate-y-1.5 hover:border-gold-400 active:scale-95"
+                    onClick={(e) => handleCutDeck(pileIdx, e)}
+                    className="group flex min-h-[44px] flex-col items-center gap-1.5 rounded-xl border border-gold-700/40 bg-night-900/70 p-2 transition-transform duration-200 hover:-translate-y-1.5 hover:border-gold-400 active:scale-95 sm:gap-2 sm:p-3"
                   >
-                    <div className="relative aspect-[2/3] w-20 sm:w-24">
-                      <CardBack className="absolute inset-0 translate-x-1 translate-y-1 rounded-lg opacity-60" />
-                      <CardBack className="relative h-full w-full rounded-lg shadow-[0_10px_20px_rgba(0,0,0,0.5)]" />
+                    <div className="relative aspect-[2/3] w-14 xs:w-16 sm:w-24">
+                      <CardBack className="absolute inset-0 translate-x-0.5 translate-y-0.5 rounded-lg opacity-60 sm:translate-x-1 sm:translate-y-1" />
+                      <CardBack className="arcana-card-shadow relative h-full w-full rounded-lg" />
                     </div>
-                    <span className="font-display text-xs font-semibold tracking-wider text-parch group-hover:text-gold-300">
+                    <span className="text-center font-display text-xs font-semibold leading-tight tracking-wider text-parch group-hover:text-gold-300">
                       {label}
                     </span>
                   </button>
@@ -787,7 +1143,7 @@ export default function Reading() {
               <button
                 type="button"
                 onClick={handleSkipCut}
-                className="mt-4 min-h-[38px] text-sm italic text-plum-300 underline decoration-gold-700/50 underline-offset-4 hover:text-gold-300"
+                className="mt-4 inline-flex min-h-[44px] items-center px-3 text-sm italic text-plum-300 underline decoration-gold-700/50 underline-offset-4 hover:text-gold-300"
               >
                 Extender directamente sin cortar
               </button>
@@ -796,7 +1152,10 @@ export default function Reading() {
 
           {phase === "picking" && (
             <div>
-              <p className="mb-5 text-center font-display text-xs font-semibold tracking-[0.2em] text-gold-300 sm:text-sm tabular-nums">
+              <p
+                aria-live="polite"
+                className="mb-5 text-center font-display text-xs font-semibold tracking-[0.2em] text-gold-300 sm:text-sm tabular-nums"
+              >
                 Toca {targetCount - pickedIdx.length} carta
                 {targetCount - pickedIdx.length === 1 ? "" : "s"} más (
                 {pickedIdx.length}/{targetCount})
@@ -808,7 +1167,7 @@ export default function Reading() {
                     <button
                       key={card.id}
                       type="button"
-                      onClick={() => pickCard(idx)}
+                      onClick={(e) => pickCard(idx, e)}
                       disabled={taken}
                       className={`deal-in group relative aspect-[2/3] transition-all duration-200 ${
                         taken
@@ -819,7 +1178,7 @@ export default function Reading() {
                         taken ? "Carta elegida" : `Elegir carta ${idx + 1}`
                       }
                     >
-                      <CardBack className="h-full w-full rounded-lg drop-shadow-[0_10px_18px_rgba(0,0,0,0.5)] transition-shadow duration-200 group-hover:drop-shadow-[0_14px_26px_rgba(217,179,108,0.3)]" />
+                      <CardBack className="arcana-card-shadow h-full w-full rounded-lg transition-shadow duration-200 group-hover:shadow-[0_16px_30px_rgba(217,177,95,0.34)]" />
                     </button>
                   );
                 })}
@@ -848,23 +1207,88 @@ export default function Reading() {
                   </div>
 
                   {phase === "done" && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openVoiceOracle({
-                          title: `${activeSchema.name} · Voz en vivo`,
-                          question,
-                          drawnCards: drawn,
-                          extraNotes: synthesisText,
-                        })
-                      }
-                      className="inline-flex min-h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-gold-500 px-4 py-2 font-display text-xs font-bold tracking-wider text-night-950 transition-colors hover:bg-gold-400"
-                    >
-                      <Mic className="h-3.5 w-3.5" />
-                      Conversar sobre esta tirada
-                    </button>
+                    <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+                      {/* Acción primaria 1: dialogar sobre esta lectura */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openVoiceOracle({
+                            title: `${activeSchema.name} · Voz en vivo`,
+                            question,
+                            drawnCards: drawn,
+                            extraNotes: synthesisText,
+                          })
+                        }
+                        className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-gold-500 px-4 py-2 font-display text-xs font-bold tracking-wider text-night-950 transition-colors hover:bg-gold-400 sm:w-auto"
+                      >
+                        <Mic className="h-3.5 w-3.5" aria-hidden="true" />
+                        Conversar en voz
+                      </button>
+
+                      {/* Utilidades discretas */}
+                      <button
+                        type="button"
+                        onClick={handleDownloadReadingTxt}
+                        className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-gold-600/50 bg-night-950/80 px-3.5 py-2 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 sm:w-auto"
+                        title="Descargar lectura completa en archivo de texto sin iniciar sesión"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        Guardar (.txt)
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyReading}
+                        className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-gold-700/45 bg-night-950/75 px-3 py-2 font-display text-xs font-semibold tracking-wider text-parch transition-colors hover:border-gold-400 hover:text-gold-300 sm:w-auto"
+                      >
+                        {copiedReading ? (
+                          <>
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            ¡Copiada!
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            Copiar
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleShareOrDownloadStory}
+                        disabled={isGeneratingStory}
+                        className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-gold-700/45 bg-night-950/75 px-3 py-2 font-display text-xs font-semibold tracking-wider text-parch transition-colors hover:border-gold-400 hover:text-gold-300 disabled:opacity-60 sm:w-auto"
+                        title="Crear ficha visual para Instagram Stories o Estados de WhatsApp"
+                      >
+                        {isGeneratingStory ? (
+                          "Creando…"
+                        ) : (
+                          <>
+                            <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            Stories
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleShareWhatsApp}
+                        className="inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-500/45 bg-emerald-900/35 px-3 py-2 font-display text-xs font-semibold tracking-wider text-emerald-200 transition-colors hover:bg-emerald-700 hover:text-white sm:w-auto"
+                        title="Compartir síntesis y cartas por WhatsApp"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                        WhatsApp
+                      </button>
+                    </div>
                   )}
                 </div>
+
+                {storyFeedbackMsg && (
+                  <p className="mt-2 text-xs italic text-gold-300" role="status">
+                    {storyFeedbackMsg}
+                  </p>
+                )}
 
                 {phase === "revealing" ? (
                   <p className="mt-4 text-lg italic text-plum-300">
@@ -914,9 +1338,28 @@ export default function Reading() {
                       <div className="divide-y divide-gold-700/20 border-t border-gold-700/25 pt-2">
                         {drawn.map((d, i) => {
                           const eso = getCardEsotericProfile(d.card);
+                          const qLower = question.toLowerCase();
+                          const isLoveContext =
+                            spreadId === "amor" ||
+                            /(amor|pareja|vínculo|vinculo|corazón|corazon|afecto)/.test(qLower);
+                          const isWorkContext =
+                            /(trabajo|empleo|dinero|proyecto|negocio|carrera|vocación|vocacion)/.test(
+                              qLower
+                            );
+                          const lensLabel = isLoveContext
+                            ? "En vínculos"
+                            : isWorkContext
+                            ? "En tu rumbo material"
+                            : "En tu proceso";
+                          const lensText = isLoveContext
+                            ? eso.loveMeaning
+                            : isWorkContext
+                            ? eso.workMeaning
+                            : eso.soulMeaning;
                           return (
                             <div
                               key={`${d.card.id}-${i}`}
+                              id={`reading-card-detail-${i}`}
                               className="flex flex-col gap-2 py-4 sm:flex-row sm:items-start sm:justify-between"
                             >
                               <div className="min-w-0 flex-1">
@@ -931,6 +1374,15 @@ export default function Reading() {
                                 <p className="mt-1.5 italic leading-relaxed text-parch">
                                   {d.card.description}
                                 </p>
+                                <p className="mt-1.5 text-sm leading-relaxed text-ivory/90">
+                                  <span className="font-display text-xs font-semibold tracking-wider text-gold-400">
+                                    {lensLabel}:{" "}
+                                  </span>
+                                  {lensText}
+                                  {d.reversed
+                                    ? ` En posición invertida (${d.card.reversed.join(", ").toLowerCase()}), invita a atender primero el bloqueo interno.`
+                                    : ""}
+                                </p>
                               </div>
                               <button
                                 type="button"
@@ -940,9 +1392,9 @@ export default function Reading() {
                                     .getElementById("mazo")
                                     ?.scrollIntoView({ behavior: "smooth" });
                                 }}
-                                className="inline-flex min-h-[36px] shrink-0 items-center gap-1.5 self-start whitespace-nowrap text-xs font-semibold text-gold-400 underline decoration-gold-700/50 underline-offset-4 hover:text-gold-200"
+                                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 self-start whitespace-nowrap px-1 text-xs font-semibold text-gold-400 underline decoration-gold-700/50 underline-offset-4 hover:text-gold-200"
                               >
-                                <BookOpen className="h-3.5 w-3.5" />
+                                <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
                                 Estudiar carta
                               </button>
                             </div>
@@ -960,17 +1412,17 @@ export default function Reading() {
                   <div className="rounded-2xl border border-gold-700/35 bg-night-900/65 p-5 sm:p-6">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="font-display text-xs font-bold tracking-[0.16em] text-gold-400">
-                        Guardada en Mi Diario Lunar
+                        Guardada automáticamente en Mi Diario Lunar
                       </p>
                       <a
                         href="#diario"
-                        className="text-sm italic text-gold-300 underline decoration-gold-600/50 underline-offset-4 hover:text-gold-200"
+                        className="inline-flex min-h-[44px] items-center text-sm italic text-gold-300 underline decoration-gold-600/50 underline-offset-4 hover:text-gold-200"
                       >
                         Abrir mi diario →
                       </a>
                     </div>
 
-                    <div className="mt-3">
+                    <div className="mt-2">
                       <label htmlFor="reading-personal-note" className="sr-only">
                         Añade una reflexión personal a esta tirada
                       </label>
@@ -983,64 +1435,91 @@ export default function Reading() {
                       />
                     </div>
 
-                    <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gold-700/20 pt-3">
                       <button
                         type="button"
-                        disabled={isExporting}
-                        onClick={() =>
-                          requestExportReadingToSheet(completedReading)
-                        }
-                        className="min-h-[42px] shrink-0 whitespace-nowrap rounded-xl border border-gold-500/55 px-4 py-2 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 disabled:opacity-60"
+                        onClick={() => setShowGoogleSyncOptions((v) => !v)}
+                        aria-expanded={showGoogleSyncOptions}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 text-xs font-medium text-plum-300 underline decoration-gold-700/40 underline-offset-4 hover:text-gold-300"
                       >
-                        {isExporting
-                          ? "Sincronizando…"
-                          : currentReceipt
-                          ? "✓ Sincronizada en Sheets"
-                          : "Respaldar en Google Sheets"}
+                        <Cloud className="h-3.5 w-3.5 text-gold-400" aria-hidden="true" />
+                        <span>
+                          {showGoogleSyncOptions
+                            ? "Ocultar respaldo en Google"
+                            : "Respaldar en Google (opcional)"}
+                        </span>
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => {
-                          const mdLines = [
-                            `# ${completedReading.spreadLabel} · Arcana`,
-                            `ID: ${completedReading.id}`,
-                            `Fecha: ${completedReading.displayDate}`,
-                            `Fase lunar: ${completedReading.moonPhaseName}`,
-                            `Pregunta: ${completedReading.question}`,
-                            ``,
-                            `## Síntesis del Oráculo`,
-                            completedReading.synthesis,
-                            ``,
-                            `## Cartas reveladas`,
-                            ...completedReading.cards.map(
-                              (c) =>
-                                `- **${c.position} — ${c.card.name}${
-                                  c.reversed ? " (Invertida)" : " (Al derecho)"
-                                }**: ${c.card.description}`
-                            ),
-                            ...(completedReading.personalNotes
-                              ? [
-                                  ``,
-                                  `## Notas personales`,
-                                  completedReading.personalNotes,
-                                ]
-                              : []),
-                            ``,
-                          ].join("\n");
-                          requestSaveManuscriptToDrive({
-                            name: `Tirada Arcana · ${new Date()
-                              .toISOString()
-                              .slice(0, 10)} (${completedReading.id})`,
-                            content: mdLines,
-                            asGoogleDoc: true,
-                          });
-                        }}
-                        className="min-h-[42px] shrink-0 whitespace-nowrap rounded-xl border border-gold-700/55 px-4 py-2 font-display text-xs font-semibold tracking-wider text-parch transition-colors hover:border-gold-400 hover:text-gold-300"
+                        onClick={openGame}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 text-xs italic text-plum-300 hover:text-gold-300"
                       >
-                        Guardar pergamino en Drive
+                        <Gamepad2 className="h-3.5 w-3.5 text-gold-400" aria-hidden="true" />
+                        <span>Explorar mesa en Santuario 3D →</span>
                       </button>
                     </div>
+
+                    {showGoogleSyncOptions && (
+                      <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={isExporting}
+                          onClick={() =>
+                            requestExportReadingToSheet(completedReading)
+                          }
+                          className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl border border-gold-500/55 px-4 py-2 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 disabled:opacity-60"
+                        >
+                          {isExporting
+                            ? "Sincronizando…"
+                            : currentReceipt
+                            ? "✓ Sincronizada en Sheets"
+                            : "Respaldar en Google Sheets"}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const mdLines = [
+                              `# ${completedReading.spreadLabel} · Arcana`,
+                              `ID: ${completedReading.id}`,
+                              `Fecha: ${completedReading.displayDate}`,
+                              `Fase lunar: ${completedReading.moonPhaseName}`,
+                              `Pregunta: ${completedReading.question}`,
+                              ``,
+                              `## Síntesis del Oráculo`,
+                              completedReading.synthesis,
+                              ``,
+                              `## Cartas reveladas`,
+                              ...completedReading.cards.map(
+                                (c) =>
+                                  `- **${c.position} — ${c.card.name}${
+                                    c.reversed ? " (Invertida)" : " (Al derecho)"
+                                  }**: ${c.card.description}`
+                              ),
+                              ...(completedReading.personalNotes
+                                ? [
+                                    ``,
+                                    `## Notas personales`,
+                                    completedReading.personalNotes,
+                                  ]
+                                : []),
+                              ``,
+                            ].join("\n");
+                            requestSaveManuscriptToDrive({
+                              name: `Tirada Arcana · ${new Date()
+                                .toISOString()
+                                .slice(0, 10)} (${completedReading.id})`,
+                              content: mdLines,
+                              asGoogleDoc: true,
+                            });
+                          }}
+                          className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl border border-gold-700/55 px-4 py-2 font-display text-xs font-semibold tracking-wider text-parch transition-colors hover:border-gold-400 hover:text-gold-300"
+                        >
+                          Guardar pergamino en Drive
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1051,15 +1530,26 @@ export default function Reading() {
                     >
                       ↺ Realizar nueva tirada
                     </button>
-                    <a
-                      href="#reserva"
-                      className="group inline-flex min-h-[44px] items-center justify-center gap-2 text-center text-lg italic text-gold-300 transition-colors hover:text-gold-200"
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openCheckout(ASYNC_READING_PLAN, {
+                          prefillTopic: buildElenaCheckoutTopic({
+                            question,
+                            spreadLabel: activeSchema.name,
+                            cards: drawn.map((d, idx) => ({
+                              position: activeSchema.positions[idx] ?? `Carta ${idx + 1}`,
+                              card: d.card,
+                              reversed: d.reversed,
+                            })),
+                            personalNotes,
+                          }),
+                        })
+                      }
+                      className="group inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-gold-400/65 bg-gold-500/15 px-5 py-2.5 text-center font-display text-xs font-bold tracking-wider text-gold-200 transition-colors hover:bg-gold-500 hover:text-night-950"
                     >
-                      ¿Quieres profundizar con una sesión en directo? Ver sesiones privadas
-                      <span className="transition-transform duration-200 group-hover:translate-x-1">
-                        →
-                      </span>
-                    </a>
+                      Llevar esta tirada a Elena Morales ({formatEuroPrice(ASYNC_READING_PLAN.price)}) →
+                    </button>
                   </div>
                 </div>
               )}

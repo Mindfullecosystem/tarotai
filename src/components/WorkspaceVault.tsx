@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useWorkspace } from "../context/WorkspaceContext";
 import {
@@ -9,6 +9,7 @@ import {
   buildCustomNoteReading,
   TAROT_SHEET_HEADERS,
 } from "../services/readingSheetExportService";
+import { acquireScrollLock } from "../lib/scrollLock";
 import GoogleSignInButton from "./GoogleSignInButton";
 
 function describeMimeType(mime: string): string {
@@ -90,6 +91,19 @@ export default function WorkspaceVault() {
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+
+  useEffect(() => {
+    if (!previewFile) return;
+    const releaseScroll = acquireScrollLock();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setPreviewFile(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      releaseScroll();
+    };
+  }, [previewFile]);
 
   const handleCreateSheet = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,7 +214,7 @@ export default function WorkspaceVault() {
               <button
                 type="button"
                 onClick={handleLogout}
-                className="ml-2 rounded-lg border border-gold-600/40 px-3 py-1.5 font-display text-xs font-semibold tracking-wider text-plum-300 transition-colors hover:border-rose-400/60 hover:text-rose-400"
+                className="ml-2 min-h-[44px] rounded-lg border border-gold-600/40 px-3.5 py-2 font-display text-xs font-semibold tracking-wider text-plum-300 transition-colors hover:border-rose-400/60 hover:text-rose-400"
               >
                 Desconectar
               </button>
@@ -268,11 +282,12 @@ export default function WorkspaceVault() {
           <div className="mt-10 space-y-8">
             {/* Conmutador entre Google Sheets y Google Drive */}
             <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="grid w-full grid-cols-2 rounded-xl border border-gold-700/50 bg-night-800/80 p-1 sm:inline-flex sm:w-auto">
+              <div className="grid w-full grid-cols-2 rounded-xl border border-gold-700/50 bg-night-800/80 p-1 sm:inline-flex sm:w-auto" role="group" aria-label="Secciones de Google Workspace">
                 <button
                   type="button"
                   onClick={() => setActiveTab("sheets")}
-                  className={`min-h-[42px] rounded-lg px-3 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.15em] transition-all sm:px-5 sm:text-[12px] ${
+                  aria-pressed={activeTab === "sheets"}
+                  className={`min-h-[44px] rounded-lg px-3 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.15em] transition-all sm:px-5 sm:text-[12px] ${
                     activeTab === "sheets"
                       ? "bg-gold-500 text-night-950 shadow-[0_0_20px_rgba(217,179,108,0.3)]"
                       : "text-plum-300 hover:text-gold-300"
@@ -283,7 +298,8 @@ export default function WorkspaceVault() {
                 <button
                   type="button"
                   onClick={() => setActiveTab("drive")}
-                  className={`min-h-[42px] rounded-lg px-3 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.15em] transition-all sm:px-5 sm:text-[12px] ${
+                  aria-pressed={activeTab === "drive"}
+                  className={`min-h-[44px] rounded-lg px-3 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.15em] transition-all sm:px-5 sm:text-[12px] ${
                     activeTab === "drive"
                       ? "bg-gold-500 text-night-950 shadow-[0_0_20px_rgba(217,179,108,0.3)]"
                       : "text-plum-300 hover:text-gold-300"
@@ -318,7 +334,7 @@ export default function WorkspaceVault() {
                         <button
                           type="button"
                           onClick={() => requestExportBatchToSheet(pendingReadings)}
-                          className="rounded-full bg-gold-500 px-5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.18em] text-night-950 transition-all hover:brightness-110"
+                          className="min-h-[44px] rounded-full bg-gold-500 px-5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.18em] text-night-950 transition-all hover:brightness-110"
                         >
                           Exportar pendientes ({pendingReadings.length})
                         </button>
@@ -357,7 +373,7 @@ export default function WorkspaceVault() {
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => requestExportReadingToSheet(reading)}
-                                className="rounded-full border border-gold-500/60 px-3.5 py-1 font-display text-[10px] font-semibold uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 disabled:opacity-50"
+                                className="min-h-[44px] rounded-full border border-gold-500/60 px-4 py-1.5 font-display text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 disabled:opacity-50"
                               >
                                 {isBusy ? "Exportando…" : receipt ? "Reexportar" : "Exportar"}
                               </button>
@@ -382,7 +398,7 @@ export default function WorkspaceVault() {
                       <button
                         type="button"
                         onClick={refreshSpreadsheets}
-                        className="font-display text-[10px] uppercase tracking-[0.22em] text-plum-300 hover:text-gold-300"
+                        className="inline-flex min-h-[44px] items-center px-2 font-display text-[11px] uppercase tracking-[0.2em] text-plum-300 hover:text-gold-300"
                       >
                         ↻ Actualizar lista
                       </button>
@@ -395,7 +411,7 @@ export default function WorkspaceVault() {
                         onChange={(e) => {
                           if (e.target.value) selectSpreadsheetById(e.target.value);
                         }}
-                        className="mt-2 w-full rounded-lg border border-gold-700/50 bg-night-900/90 px-4 py-2.5 text-ivory focus:border-gold-400 focus:outline-none"
+                        className="mt-2 min-h-[44px] w-full rounded-lg border border-gold-700/50 bg-night-900/90 px-4 py-2.5 text-ivory focus:border-gold-400 focus:outline-none"
                       >
                         <option value="" disabled>
                           Selecciona una hoja de Google Sheets…
@@ -416,7 +432,7 @@ export default function WorkspaceVault() {
                     {/* Selector dinámico de pestañas reales del documento */}
                     {selectedSpreadsheet && selectedSpreadsheet.sheets.length > 0 && (
                       <div className="mt-4">
-                        <span className="font-display text-[10px] font-bold uppercase tracking-[0.25em] text-plum-300">
+                        <span className="font-display text-[11px] font-bold uppercase tracking-[0.22em] text-plum-300">
                           Pestañas de «{selectedSpreadsheet.title}»
                         </span>
                         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -426,8 +442,9 @@ export default function WorkspaceVault() {
                               <button
                                 key={tab.sheetId}
                                 type="button"
+                                aria-pressed={active}
                                 onClick={() => selectSheetTab(tab)}
-                                className={`rounded-full border px-3.5 py-1 font-display text-[11px] uppercase tracking-[0.16em] transition-colors ${
+                                className={`min-h-[44px] rounded-full border px-4 py-2 font-display text-[11px] uppercase tracking-[0.16em] transition-colors ${
                                   active
                                     ? "border-gold-400 bg-gold-500/20 text-gold-200"
                                     : "border-gold-700/40 text-plum-300 hover:border-gold-500/60 hover:text-gold-300"
@@ -442,7 +459,7 @@ export default function WorkspaceVault() {
                               href={selectedSpreadsheet.spreadsheetUrl}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="ml-auto font-display text-[11px] font-semibold uppercase tracking-[0.2em] text-gold-300 hover:text-gold-200"
+                              className="ml-auto inline-flex min-h-[44px] items-center px-2 font-display text-[11px] font-semibold uppercase tracking-[0.2em] text-gold-300 hover:text-gold-200"
                             >
                               Abrir en Google Sheets ↗
                             </a>
@@ -469,12 +486,12 @@ export default function WorkspaceVault() {
                         value={newSheetTitle}
                         onChange={(e) => setNewSheetTitle(e.target.value)}
                         placeholder="Bitácora de Tarot · Arcana"
-                        className="flex-1 rounded-lg border border-gold-700/50 bg-night-950/80 px-3.5 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
+                        className="min-h-[44px] flex-1 rounded-lg border border-gold-700/50 bg-night-950/80 px-3.5 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
                       />
                       <button
                         type="submit"
                         disabled={creatingSheet}
-                        className="rounded-full bg-gold-500 px-5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.18em] text-night-950 transition-all hover:brightness-110 disabled:opacity-60"
+                        className="min-h-[44px] rounded-full bg-gold-500 px-5 py-2 font-display text-[11px] font-bold uppercase tracking-[0.18em] text-night-950 transition-all hover:brightness-110 disabled:opacity-60"
                       >
                         {creatingSheet ? "Creando…" : "+ Crear hoja"}
                       </button>
@@ -503,7 +520,7 @@ export default function WorkspaceVault() {
                         type="button"
                         onClick={reloadCurrentSheetRows}
                         disabled={loadingSheetRows}
-                        className="rounded-full border border-gold-600/50 px-4 py-1.5 font-display text-[11px] uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 disabled:opacity-50"
+                        className="min-h-[44px] rounded-full border border-gold-600/50 px-4 py-2 font-display text-[11px] uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 disabled:opacity-50"
                       >
                         {loadingSheetRows ? "Cargando…" : "↻ Recargar filas"}
                       </button>
@@ -539,7 +556,7 @@ export default function WorkspaceVault() {
                                     onClick={() =>
                                       requestDeleteSheetRow(actualZeroBasedIndex, summary)
                                     }
-                                    className="min-h-[36px] rounded-lg border border-rose-400/35 px-2.5 py-1 font-display text-[10px] uppercase tracking-[0.15em] text-rose-400"
+                                    className="min-h-[44px] rounded-lg border border-rose-400/35 px-3 py-2 font-display text-[11px] uppercase tracking-[0.15em] text-rose-400"
                                   >
                                     Eliminar
                                   </button>
@@ -565,7 +582,7 @@ export default function WorkspaceVault() {
                         {/* Tabla completa en escritorio */}
                         <div className="mt-5 hidden overflow-x-auto rounded-lg border border-gold-700/35 md:block">
                           <table className="w-full min-w-[920px] border-collapse text-left text-[15px]">
-                            <thead className="border-b border-gold-700/40 bg-night-900/90 font-display text-[10px] uppercase tracking-[0.2em] text-gold-400">
+                            <thead className="border-b border-gold-700/40 bg-night-900/90 font-display text-[11px] uppercase tracking-[0.18em] text-gold-400">
                               <tr>
                                 {headers.map((h, idx) => (
                                   <th key={idx} className="whitespace-nowrap px-3.5 py-3">
@@ -595,13 +612,13 @@ export default function WorkspaceVault() {
                                         {row[cIdx] || "—"}
                                       </td>
                                     ))}
-                                    <td className="px-3.5 py-3 text-right">
+                                    <td className="px-3.5 py-2 text-right">
                                       <button
                                         type="button"
                                         onClick={() =>
                                           requestDeleteSheetRow(actualZeroBasedIndex, summary)
                                         }
-                                        className="font-display text-[10px] uppercase tracking-[0.18em] text-rose-400/85 hover:text-rose-400"
+                                        className="inline-flex min-h-[44px] items-center px-2 font-display text-[11px] uppercase tracking-[0.16em] text-rose-400/85 hover:text-rose-400"
                                       >
                                         Eliminar
                                       </button>
@@ -628,24 +645,24 @@ export default function WorkspaceVault() {
                           value={manualQuestion}
                           onChange={(e) => setManualQuestion(e.target.value)}
                           placeholder="Pregunta o intención…"
-                          className="rounded-lg border border-gold-700/50 bg-night-900/80 px-3.5 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
+                          className="min-h-[44px] rounded-lg border border-gold-700/50 bg-night-900/80 px-3.5 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
                         />
                         <input
                           value={manualCards}
                           onChange={(e) => setManualCards(e.target.value)}
                           placeholder="Cartas (ej. La Estrella, El Mago)…"
-                          className="rounded-lg border border-gold-700/50 bg-night-900/80 px-3.5 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
+                          className="min-h-[44px] rounded-lg border border-gold-700/50 bg-night-900/80 px-3.5 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
                         />
                         <div className="flex gap-2">
                           <input
                             value={manualNotes}
                             onChange={(e) => setManualNotes(e.target.value)}
                             placeholder="Reflexión o sincronicidad…"
-                            className="flex-1 rounded-lg border border-gold-700/50 bg-night-900/80 px-3.5 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
+                            className="min-h-[44px] flex-1 rounded-lg border border-gold-700/50 bg-night-900/80 px-3.5 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
                           />
                           <button
                             type="submit"
-                            className="shrink-0 rounded-full border border-gold-500/70 px-4 py-2 font-display text-[11px] font-bold uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                            className="min-h-[44px] shrink-0 rounded-full border border-gold-500/70 px-4 py-2 font-display text-[11px] font-bold uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
                           >
                             Exportar
                           </button>
@@ -670,7 +687,7 @@ export default function WorkspaceVault() {
                           href={arcanaFolder.webViewLink}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="font-display text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-300 hover:text-gold-200"
+                          className="inline-flex min-h-[44px] items-center px-2 font-display text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-300 hover:text-gold-200"
                         >
                           Carpeta «{arcanaFolder.name}» ↗
                         </a>
@@ -678,14 +695,14 @@ export default function WorkspaceVault() {
                         <button
                           type="button"
                           onClick={ensureFolderInDrive}
-                          className="rounded-full border border-gold-500/60 px-3.5 py-1 font-display text-[10px] font-semibold uppercase tracking-[0.18em] text-gold-300 hover:bg-gold-500 hover:text-night-950"
+                          className="min-h-[44px] rounded-full border border-gold-500/60 px-4 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-300 hover:bg-gold-500 hover:text-night-950"
                         >
                           + Crear carpeta Arcana en Drive
                         </button>
                       )}
                     </div>
 
-                    <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap">
+                    <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1 sm:flex-wrap" role="group" aria-label="Filtrar archivos de Drive">
                       {(
                         [
                           ["all", "Recientes"],
@@ -698,9 +715,10 @@ export default function WorkspaceVault() {
                         <button
                           key={key}
                           type="button"
+                          aria-pressed={driveFilter === key}
                           disabled={key === "folder" && !arcanaFolder}
                           onClick={() => handleFilterChange(key)}
-                          className={`min-h-[38px] shrink-0 rounded-lg border px-3.5 py-1.5 font-display text-[11px] uppercase tracking-[0.15em] transition-colors disabled:opacity-40 ${
+                          className={`min-h-[44px] shrink-0 rounded-lg border px-3.5 py-2 font-display text-[11px] uppercase tracking-[0.15em] transition-colors disabled:opacity-40 ${
                             driveFilter === key
                               ? "border-gold-400 bg-gold-500 text-night-950"
                               : "border-gold-700/45 text-plum-300 hover:border-gold-500/60 hover:text-gold-300"
@@ -716,12 +734,12 @@ export default function WorkspaceVault() {
                         value={driveSearch}
                         onChange={(e) => setDriveSearch(e.target.value)}
                         placeholder="Buscar por nombre en Google Drive…"
-                        className="flex-1 rounded-lg border border-gold-700/50 bg-night-900/90 px-4 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
+                        className="min-h-[44px] flex-1 rounded-lg border border-gold-700/50 bg-night-900/90 px-4 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none"
                       />
                       <button
                         type="submit"
                         disabled={loadingDriveFiles}
-                        className="rounded-full border border-gold-500/60 px-5 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                        className="min-h-[44px] rounded-full border border-gold-500/60 px-5 py-2 font-display text-[11px] font-semibold uppercase tracking-[0.18em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
                       >
                         {loadingDriveFiles ? "Buscando…" : "Buscar"}
                       </button>
@@ -742,11 +760,11 @@ export default function WorkspaceVault() {
                             >
                               <div className="min-w-0 flex-1">
                                 {isRenaming ? (
-                                  <div className="flex items-center gap-2">
+                                  <div className="flex flex-wrap items-center gap-2">
                                     <input
                                       value={renameDraft}
                                       onChange={(e) => setRenameDraft(e.target.value)}
-                                      className="w-full rounded border border-gold-500 bg-night-950 px-2.5 py-1 text-sm text-ivory focus:outline-none"
+                                      className="min-h-[44px] flex-1 rounded border border-gold-500 bg-night-950 px-3 py-1.5 text-sm text-ivory focus:outline-none"
                                     />
                                     <button
                                       type="button"
@@ -754,14 +772,14 @@ export default function WorkspaceVault() {
                                         requestRenameDriveFile(file, renameDraft);
                                         setRenamingId(null);
                                       }}
-                                      className="font-display text-[10px] font-bold uppercase tracking-[0.15em] text-gold-300"
+                                      className="inline-flex min-h-[44px] items-center px-2.5 font-display text-[11px] font-bold uppercase tracking-[0.15em] text-gold-300"
                                     >
                                       Guardar
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => setRenamingId(null)}
-                                      className="font-display text-[10px] uppercase tracking-[0.15em] text-plum-300"
+                                      className="inline-flex min-h-[44px] items-center px-2.5 font-display text-[11px] uppercase tracking-[0.15em] text-plum-300"
                                     >
                                       Cancelar
                                     </button>
@@ -781,7 +799,7 @@ export default function WorkspaceVault() {
                                 )}
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-2.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 {file.mimeType === "application/vnd.google-apps.spreadsheet" && (
                                   <button
                                     type="button"
@@ -789,7 +807,7 @@ export default function WorkspaceVault() {
                                       selectSpreadsheetById(file.id);
                                       setActiveTab("sheets");
                                     }}
-                                    className="font-display text-[10px] font-semibold uppercase tracking-[0.16em] text-gold-300 hover:text-gold-200"
+                                    className="inline-flex min-h-[44px] items-center px-2 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-gold-300 hover:text-gold-200"
                                   >
                                     Conectar para exportar
                                   </button>
@@ -799,7 +817,7 @@ export default function WorkspaceVault() {
                                     type="button"
                                     onClick={() => handleOpenPreview(file)}
                                     disabled={previewLoadingId === file.id}
-                                    className="font-display text-[10px] font-semibold uppercase tracking-[0.16em] text-gold-300 hover:text-gold-200"
+                                    className="inline-flex min-h-[44px] items-center px-2 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-gold-300 hover:text-gold-200"
                                   >
                                     {previewLoadingId === file.id ? "Abriendo…" : "Leer"}
                                   </button>
@@ -809,7 +827,7 @@ export default function WorkspaceVault() {
                                     href={file.webViewLink}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="font-display text-[10px] font-semibold uppercase tracking-[0.16em] text-plum-300 hover:text-gold-300"
+                                    className="inline-flex min-h-[44px] items-center px-2 font-display text-[11px] font-semibold uppercase tracking-[0.14em] text-plum-300 hover:text-gold-300"
                                   >
                                     Drive ↗
                                   </a>
@@ -820,14 +838,14 @@ export default function WorkspaceVault() {
                                     setRenamingId(file.id);
                                     setRenameDraft(file.name);
                                   }}
-                                  className="font-display text-[10px] uppercase tracking-[0.16em] text-plum-300 hover:text-ivory"
+                                  className="inline-flex min-h-[44px] items-center px-2 font-display text-[11px] uppercase tracking-[0.14em] text-plum-300 hover:text-ivory"
                                 >
                                   Renombrar
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => requestTrashDriveFile(file)}
-                                  className="font-display text-[10px] uppercase tracking-[0.16em] text-rose-400/85 hover:text-rose-400"
+                                  className="inline-flex min-h-[44px] items-center px-2 font-display text-[11px] uppercase tracking-[0.14em] text-rose-400/85 hover:text-rose-400"
                                 >
                                   Papelera
                                 </button>
@@ -874,7 +892,7 @@ export default function WorkspaceVault() {
                     <button
                       type="submit"
                       disabled={!docBody.trim()}
-                      className="mt-4 rounded-full bg-gold-500 py-2.5 font-display text-[11px] font-bold uppercase tracking-[0.2em] text-night-950 transition-all hover:brightness-110 disabled:opacity-50"
+                      className="mt-4 min-h-[44px] rounded-full bg-gold-500 py-2.5 font-display text-[11px] font-bold uppercase tracking-[0.2em] text-night-950 transition-all hover:brightness-110 disabled:opacity-50"
                     >
                       Guardar pergamino en Drive
                     </button>
@@ -912,8 +930,9 @@ export default function WorkspaceVault() {
                 </div>
                 <button
                   type="button"
+                  autoFocus
                   onClick={() => setPreviewFile(null)}
-                  className="flex h-9 w-9 items-center justify-center rounded-full border border-gold-600/50 text-gold-300 hover:bg-gold-500 hover:text-night-950"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-gold-600/50 text-gold-300 hover:bg-gold-500 hover:text-night-950"
                   aria-label="Cerrar"
                 >
                   ✕
@@ -928,7 +947,7 @@ export default function WorkspaceVault() {
                     href={previewFile.file.webViewLink}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="font-display text-xs font-bold tracking-wider text-gold-300 hover:text-gold-200"
+                    className="inline-flex min-h-[44px] items-center font-display text-xs font-bold tracking-wider text-gold-300 hover:text-gold-200"
                   >
                     Abrir documento completo en Google Drive ↗
                   </a>

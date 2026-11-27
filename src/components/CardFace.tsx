@@ -2,11 +2,12 @@ import { useEffect, useId, useState } from "react";
 import type { TarotCardData } from "../data/tarot";
 import { getCardFramingCrop, type CardFraming } from "../data/customCards";
 import { useCustomDeck } from "../context/CustomDeckContext";
+import { useTheme } from "../context/ThemeContext";
 import Glyph from "./Glyph";
 
 /* Frente híbrido de la carta:
-   - Si existe ilustración personalizada (Arcanos Mayores, Aguas, Raíces o subida al Taller),
-     renderiza la lámina en alta resolución encuadrada a proporción 2:3.
+   - Si existe ilustración personalizada (Arcanos Mayores, Agua, Fuego, Tierra, Viento o subida al Taller),
+   - renderiza la lámina en alta resolución encuadrada a proporción 2:3.
    - Si no existe (o si se activa el modo Grabado Clásico), dibuja el grabado dorado procedural. */
 
 const ROMAN_TO_N: Record<string, number> = {
@@ -124,6 +125,7 @@ export default function CardFace({
 }) {
   const uid = useId().replace(/[:]/g, "");
   const { getCardArt, resolveCard } = useCustomDeck();
+  const { isSky } = useTheme();
   const resolved = resolveCard(card);
   const customArt = artOverride ?? getCardArt(card.id);
   const [imgFailed, setImgFailed] = useState(false);
@@ -138,6 +140,20 @@ export default function CardFace({
       <div
         className={`relative aspect-[2/3] select-none overflow-hidden bg-night-900 ${className}`}
       >
+        {/* Silueta celestial de espera mientras decodifica la lámina */}
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center bg-gradient-to-b from-night-800/80 via-night-900 to-night-950 ring-1 ring-inset ring-gold-700/25"
+          aria-hidden="true"
+        >
+          <svg viewBox="0 0 24 24" className="h-8 w-8 text-gold-500/25">
+            <path
+              d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.2"
+            />
+          </svg>
+        </div>
         <img
           src={customArt.imageUrl}
           alt={resolved.name}
@@ -147,11 +163,11 @@ export default function CardFace({
           decoding={priority ? "sync" : "async"}
           referrerPolicy="no-referrer"
           onError={() => setImgFailed(true)}
-          className={`h-full w-full object-cover object-center ${framingCrop.imgScaleClass}`}
+          className={`relative z-[1] h-full w-full object-cover object-center ${framingCrop.imgScaleClass}`}
         />
         {/* Bisel dorado sutil para unificar todas las láminas con el altar nocturno */}
         <div
-          className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-gold-400/45"
+          className="pointer-events-none absolute inset-0 z-[2] rounded-[inherit] ring-1 ring-inset ring-gold-400/45"
           aria-hidden="true"
         />
       </div>
@@ -163,6 +179,16 @@ export default function CardFace({
   const isCourt = isMinor && !pipCount;
   const nameSize = resolved.name.length > 15 ? 11.8 : 14.5;
 
+  const plateBgA = isSky ? "#fcfdff" : "#281a4a";
+  const plateBgB = isSky ? "#ebf3ff" : "#18102c";
+  const plateBgC = isSky ? "#f5edff" : "#0e081c";
+  const haloColor = isSky ? "#eab548" : "#d9b15f";
+  const borderColor = isSky ? "#a66f14" : "#99773c";
+  const lineColor = isSky ? "#b8821c" : "#e5c073";
+  const numeralFill = isSky ? "#7c5008" : "#f5dc9f";
+  const titleFill = isSky ? "#13284a" : "#f5ecdc";
+  const subFill = isSky ? "#3d547c" : "#a293c9";
+
   return (
     <svg
       viewBox="0 0 240 360"
@@ -172,14 +198,14 @@ export default function CardFace({
     >
       <defs>
         <linearGradient id={`bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#241a3a" />
-          <stop offset="55%" stopColor="#191128" />
-          <stop offset="100%" stopColor="#120c1e" />
+          <stop offset="0%" stopColor={plateBgA} />
+          <stop offset="55%" stopColor={plateBgB} />
+          <stop offset="100%" stopColor={plateBgC} />
         </linearGradient>
         <radialGradient id={`halo-${uid}`} cx="0.5" cy="0.5" r="0.5">
-          <stop offset="0%" stopColor="#d9b36c" stopOpacity="0.22" />
-          <stop offset="70%" stopColor="#d9b36c" stopOpacity="0.05" />
-          <stop offset="100%" stopColor="#d9b36c" stopOpacity="0" />
+          <stop offset="0%" stopColor={haloColor} stopOpacity={isSky ? "0.28" : "0.26"} />
+          <stop offset="70%" stopColor={haloColor} stopOpacity="0.06" />
+          <stop offset="100%" stopColor={haloColor} stopOpacity="0" />
         </radialGradient>
       </defs>
 
@@ -191,7 +217,7 @@ export default function CardFace({
         height="356"
         rx="14"
         fill="none"
-        stroke="#8f6f3a"
+        stroke={borderColor}
         strokeWidth="2.5"
       />
       <rect
@@ -201,9 +227,9 @@ export default function CardFace({
         height="338"
         rx="9"
         fill="none"
-        stroke="#d9b36c"
+        stroke={lineColor}
         strokeWidth="1"
-        opacity="0.55"
+        opacity="0.62"
       />
 
       <CornerFleuron x={26} y={26} r={0} />
@@ -218,13 +244,13 @@ export default function CardFace({
         fontFamily="Cinzel, serif"
         fontWeight="700"
         fontSize="25"
-        fill="#f0d49a"
+        fill={numeralFill}
         letterSpacing="2"
       >
         {resolved.numeral}
       </text>
-      <path d="M84 64h72" stroke="#b8934f" strokeWidth="1" opacity="0.7" />
-      <circle cx="120" cy="64" r="2.4" fill="#d9b36c" />
+      <path d="M84 64h72" stroke={borderColor} strokeWidth="1" opacity="0.7" />
+      <circle cx="120" cy="64" r="2.4" fill={lineColor} />
 
       <circle cx="120" cy="180" r="82" fill={`url(#halo-${uid})`} />
       <circle
@@ -232,16 +258,16 @@ export default function CardFace({
         cy="180"
         r="72"
         fill="none"
-        stroke="#d9b36c"
+        stroke={lineColor}
         strokeWidth="1.2"
-        opacity="0.65"
+        opacity="0.68"
       />
       <circle
         cx="120"
         cy="180"
         r="79"
         fill="none"
-        stroke="#8f6f3a"
+        stroke={borderColor}
         strokeWidth="0.8"
         strokeDasharray="2 6"
         opacity="0.8"
@@ -311,7 +337,7 @@ export default function CardFace({
             fontFamily="Cinzel, serif"
             fontWeight="700"
             fontSize="30"
-            fill="#f0d49a"
+            fill={numeralFill}
           >
             {resolved.numeral}
           </text>
@@ -322,7 +348,7 @@ export default function CardFace({
               strokeWidth={4.2}
             />
           </svg>
-          <path d="M88 246h64" stroke="#b8934f" strokeWidth="1" opacity="0.7" />
+          <path d="M88 246h64" stroke={borderColor} strokeWidth="1" opacity="0.7" />
         </>
       )}
 
@@ -333,7 +359,7 @@ export default function CardFace({
         fontFamily="Cinzel, serif"
         fontWeight="600"
         fontSize={nameSize}
-        fill="#efe6d4"
+        fill={titleFill}
         letterSpacing="1.5"
       >
         {resolved.name.toUpperCase()}
@@ -345,7 +371,7 @@ export default function CardFace({
         fontFamily="Cormorant Garamond, serif"
         fontStyle="italic"
         fontSize="11"
-        fill="#9d8fb5"
+        fill={subFill}
         letterSpacing="2"
       >
         {resolved.arcana === "major"
@@ -354,13 +380,13 @@ export default function CardFace({
       </text>
       <path
         d="M96 336l4-4 4 4-4 4z"
-        fill="#d9b36c"
+        fill={lineColor}
         transform="translate(16 0)"
       />
       <path
         d="M96 336l4-4 4 4-4 4z"
         fill="none"
-        stroke="#b8934f"
+        stroke={borderColor}
         transform="translate(-16 0)"
       />
     </svg>

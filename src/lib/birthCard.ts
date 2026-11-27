@@ -21,7 +21,7 @@ export const ZODIAC_ASTRONOMICAL: ZodiacSignInfo[] = [
   { id: "escorpio", name: "Escorpio", dates: "23 oct - 21 nov", element: "Agua", planet: "Plutón · Marte", associatedMajorNumeral: "XIII", associatedMajorName: "La Muerte" },
   { id: "sagitario", name: "Sagitario", dates: "22 nov - 21 dic", element: "Fuego", planet: "Júpiter", associatedMajorNumeral: "XIV", associatedMajorName: "La Templanza" },
   { id: "capricornio", name: "Capricornio", dates: "22 dic - 19 ene", element: "Tierra", planet: "Saturno", associatedMajorNumeral: "XV", associatedMajorName: "El Diablo" },
-  { id: "acuario", name: "Auario", dates: "20 ene - 18 feb", element: "Aire", planet: "Urano · Saturno", associatedMajorNumeral: "XVII", associatedMajorName: "La Estrella" },
+  { id: "acuario", name: "Acuario", dates: "20 ene - 18 feb", element: "Aire", planet: "Urano · Saturno", associatedMajorNumeral: "XVII", associatedMajorName: "La Estrella" },
   { id: "piscis", name: "Piscis", dates: "19 feb - 20 mar", element: "Agua", planet: "Neptuno · Júpiter", associatedMajorNumeral: "XVIII", associatedMajorName: "La Luna" },
 ];
 
@@ -210,7 +210,7 @@ const MAJOR_DESCRIPTIONS: Record<
   21: {
     gift: "Visión global, maestría integral, cierre gozoso de ciclos y celebración de la danza cósmica.",
     challenge: "El vértigo al completar etapas o la postergación del paso final por no despedirse de lo conocido.",
-    mantra: "«Danzó en armonía con el universo; mi camino es sagrado y completo en cada paso.»",
+    mantra: "«Danzo en armonía con el universo; mi camino es sagrado y completo en cada paso.»",
     summary: "Tu sendero es el de la Plenitud Cósmica. Llevas en tu espíritu la madurez de todos los arcanos.",
   },
   22: {
@@ -259,6 +259,50 @@ export function findMajorCardByNumeral(numeral: string): TarotCardData {
   if (found) return found;
   // Fallback si no se localiza exactamente
   return DECK[0];
+}
+
+/**
+ * Valida que día, mes y año correspondan a una fecha real del calendario gregoriano (incluyendo años bisiestos).
+ */
+export function isValidCalendarDate(
+  day: number,
+  month: number,
+  year: number
+): boolean {
+  if (
+    !Number.isInteger(day) ||
+    !Number.isInteger(month) ||
+    !Number.isInteger(year) ||
+    year < 1900 ||
+    year > 2100 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31
+  ) {
+    return false;
+  }
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return (
+    d.getUTCFullYear() === year &&
+    d.getUTCMonth() === month - 1 &&
+    d.getUTCDate() === day
+  );
+}
+
+/**
+ * Parsea una fecha ISO (YYYY-MM-DD) verificando que exista realmente en el calendario.
+ */
+export function parseIsoBirthDate(
+  dateIso?: string | null
+): { day: number; month: number; year: number } | null {
+  const match = dateIso ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateIso.trim()) : null;
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (!isValidCalendarDate(day, month, year)) return null;
+  return { day, month, year };
 }
 
 /**

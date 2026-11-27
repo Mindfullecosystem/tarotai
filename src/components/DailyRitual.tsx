@@ -4,6 +4,7 @@ import { cardOfTheDay, shuffle } from "../data/tarot";
 import { AUTHOR_CARD_IDS } from "../data/customCards";
 import { useWorkspace } from "../context/WorkspaceContext";
 import { useCustomDeck } from "../context/CustomDeckContext";
+import { useStardust } from "../context/StardustContext";
 import { getCardEsotericProfile } from "../lib/spreadReading";
 import {
   buildCompletedDailyCardReading,
@@ -26,21 +27,55 @@ import BirthCardModal from "./BirthCardModal";
 
 const SIGN_STORAGE_KEY = "arcana_horizon_sign_v1";
 const CACHE_STORAGE_PREFIX = "arcana_horizon_cache_v1:";
+const DAILY_FLIP_STORAGE_PREFIX = "arcana_daily_flipped_v1:";
 
 export default function DailyRitual() {
-  const [flipped, setFlipped] = useState(false);
+  const todayIso = useMemo(() => formatLocalDateIso(new Date()), []);
+  const [flipped, setFlipped] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem(DAILY_FLIP_STORAGE_PREFIX + todayIso) === "1";
+    } catch {
+      return false;
+    }
+  });
   const [savedNotice, setSavedNotice] = useState(false);
   const [isBirthModalOpen, setIsBirthModalOpen] = useState(false);
+  const [confirmClearTrail, setConfirmClearTrail] = useState(false);
+  const dailyCardBtnRef = useRef<HTMLButtonElement | null>(null);
+  const { burstFromClick, burstAtElement } = useStardust();
+
+  const toggleFlipped = (next?: boolean) => {
+    setFlipped((prev) => {
+      const value = typeof next === "boolean" ? next : !prev;
+      try {
+        window.localStorage.setItem(
+          DAILY_FLIP_STORAGE_PREFIX + todayIso,
+          value ? "1" : "0"
+        );
+      } catch {
+        // ignore
+      }
+      return value;
+    });
+  };
 
   const { resolveCard, resolvedDeck, deckMode, openVoiceOracle, focusCardInCodex } =
     useCustomDeck();
 
   const {
     sessionReadings,
+    clearedRevision,
     sheetRows,
     upsertSessionReading,
     clearSessionReadings,
   } = useWorkspace();
+
+  useEffect(() => {
+    if (clearedRevision > 0) {
+      setFlipped(false);
+    }
+  }, [clearedRevision]);
 
   const baseCard = useMemo(() => cardOfTheDay(), []);
   const dailyCard = useMemo(
@@ -96,7 +131,16 @@ export default function DailyRitual() {
     return "auto";
   });
 
-  const todayIso = useMemo(() => formatLocalDateIso(new Date()), []);
+  const handleSignChange = (next: ZodiacSignId | "auto") => {
+    setSelectedSign(next);
+    try {
+      window.localStorage.setItem(SIGN_STORAGE_KEY, next);
+    } catch {
+      // ignore
+    }
+  };
+
+  // todayIso initialized at top of component for daily persistence
 
   const pulledCards = useMemo(
     () =>
@@ -134,15 +178,23 @@ export default function DailyRitual() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
+  const latestPayloadRef = useRef(requestPayload);
+  latestPayloadRef.current = requestPayload;
+  const lastFetchedCacheKeyRef = useRef<string | null>(null);
+
   const fetchHorizon = useCallback(
     async (opts?: { bypassCache?: boolean }) => {
+      const activeKey = cacheKey;
+      const activePayload = latestPayloadRef.current;
+
       if (!opts?.bypassCache && typeof window !== "undefined") {
         try {
           const cached = window.sessionStorage.getItem(
-            CACHE_STORAGE_PREFIX + cacheKey
+            CACHE_STORAGE_PREFIX + activeKey
           );
           if (cached) {
             const parsed = JSON.parse(cached) as DailyHorizonReading;
+            lastFetchedCacheKeyRef.current = activeKey;
             setReading(parsed);
             setErrorMsg(null);
             setLoading(false);
@@ -153,9 +205,14 @@ export default function DailyRitual() {
         }
       }
 
+      if (!opts?.bypassCache && lastFetchedCacheKeyRef.current === activeKey) {
+        return;
+      }
+
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      lastFetchedCacheKeyRef.current = activeKey;
 
       setLoading(true);
       setErrorMsg(null);
@@ -164,7 +221,7 @@ export default function DailyRitual() {
         const res = await fetch("/api/daily-horizon", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(requestPayload),
+          body: JSON.stringify(activePayload),
           signal: controller.signal,
         });
 
@@ -182,47 +239,42 @@ export default function DailyRitual() {
         setReading(data);
         try {
           window.sessionStorage.setItem(
-            CACHE_STORAGE_PREFIX + cacheKey,
+            CACHE_STORAGE_PREFIX + activeKey,
             JSON.stringify(data)
           );
         } catch {
           // ignore
         }
       } catch (err) {
-        if ((err as { name?: string })?.name === "AbortError") return;
+        if ((err as { name?: string })?.name === "AbortError") {
+          lastFetchedCacheKeyRef.current = null;
+          return;
+        }
         const message =
           err instanceof Error
             ? err.message
             : "Error al consultar el Horizonte Diario.";
         setErrorMsg(message);
-        setReading(composeDeterministicDailyHorizon(requestPayload));
+        setReading(composeDeterministicDailyHorizon(activePayload));
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
         }
       }
     },
-    [cacheKey, requestPayload]
+    [cacheKey]
   );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void fetchHorizon();
-    }, 80);
+    }, 120);
     return () => {
       window.clearTimeout(timer);
-      abortRef.current?.abort();
     };
   }, [fetchHorizon]);
 
-  const handleSignChange = (next: ZodiacSignId | "auto") => {
-    setSelectedSign(next);
-    try {
-      window.localStorage.setItem(SIGN_STORAGE_KEY, next);
-    } catch {
-      // ignore
-    }
-  };
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const handleDrawSeedCard = () => {
     const illustratedSet = new Set(AUTHOR_CARD_IDS);
@@ -272,7 +324,7 @@ export default function DailyRitual() {
     <section
       id="ritual"
       aria-labelledby="daily-ritual-heading"
-      className="relative border-y border-gold-700/20 bg-night-900/55 py-16 sm:py-24"
+      className="relative scroll-mt-20 border-y border-gold-700/20 bg-night-900/55 py-16 sm:py-24"
     >
       {/* Anclas de compatibilidad para enlaces directos */}
       <span id="dia" className="absolute -top-16" aria-hidden="true" />
@@ -304,7 +356,7 @@ export default function DailyRitual() {
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1.5">
-                  <MoonPhase size={15} />
+                  <MoonPhase size={15} dateIso={todayIso} />
                   {activeReading.moonPhaseName} (
                   {activeReading.moonIlluminationPct}%)
                 </span>
@@ -315,50 +367,47 @@ export default function DailyRitual() {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-end gap-3">
-              <div className="min-w-[205px] flex-1 sm:flex-initial">
-                <label
-                  htmlFor="horizon-zodiac-select"
-                  className="block text-sm italic text-plum-300"
-                >
-                  Sintonizar con tu signo
-                </label>
-                <select
-                  id="horizon-zodiac-select"
-                  value={selectedSign}
-                  onChange={(e) =>
-                    handleSignChange(e.target.value as ZodiacSignId | "auto")
-                  }
-                  className="mt-1 min-h-[44px] w-full rounded-xl border border-gold-700/50 bg-night-950/90 px-3.5 py-2 text-base text-ivory focus:border-gold-400 focus:outline-none"
-                >
-                  <option value="auto">
-                    Tránsito colectivo ({activeReading.solarSign.name})
-                  </option>
-                  {ZODIAC_SIGNS.map((sign) => (
-                    <option key={sign.id} value={sign.id}>
-                      {sign.symbol} {sign.name} ({sign.dateRangeLabel})
+            <div className="flex w-full flex-col gap-2 sm:w-auto sm:items-end">
+              <div className="flex w-full items-center gap-2 sm:w-auto">
+                <div className="w-full sm:min-w-[230px]">
+                  <select
+                    id="horizon-zodiac-select"
+                    value={selectedSign}
+                    onChange={(e) =>
+                      handleSignChange(e.target.value as ZodiacSignId | "auto")
+                    }
+                    className="min-h-[44px] w-full rounded-xl border border-gold-700/50 bg-night-950/90 px-3.5 py-2 text-base text-ivory focus:border-gold-400 focus:outline-none"
+                    aria-label="Sintonizar con tu signo zodiacal"
+                  >
+                    <option value="auto">
+                      Tránsito colectivo ({activeReading.solarSign.name})
                     </option>
-                  ))}
-                </select>
+                    {ZODIAC_SIGNS.map((sign) => (
+                      <option key={sign.id} value={sign.id}>
+                        {sign.symbol} {sign.name} ({sign.dateRangeLabel})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void fetchHorizon({ bypassCache: true })}
+                  disabled={loading}
+                  title="Actualizar tránsito astral"
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-gold-700/50 bg-night-950/80 text-gold-300 transition-colors hover:border-gold-400 hover:text-ivory disabled:opacity-50"
+                  aria-label="Actualizar horizonte astral"
+                >
+                  <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-gold-400" : ""}`} aria-hidden="true" />
+                </button>
               </div>
 
               <button
                 type="button"
-                onClick={() => void fetchHorizon({ bypassCache: true })}
-                disabled={loading}
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-gold-500/60 bg-night-950/80 px-4 py-2 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 disabled:opacity-60"
-              >
-                <RefreshCw className="h-4 w-4" aria-hidden="true" />
-                {loading ? "Afinando…" : "Actualizar clima"}
-              </button>
-
-              <button
-                type="button"
                 onClick={() => setIsBirthModalOpen(true)}
-                className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-gold-500/60 bg-gold-500/15 px-4 py-2 font-display text-xs font-bold tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                className="inline-flex min-h-[44px] items-center self-start text-sm italic text-gold-400 underline decoration-gold-600/40 underline-offset-4 transition-colors hover:text-gold-200 sm:self-end"
               >
-                <Sparkles className="h-4 w-4" aria-hidden="true" />
-                Mi Arcano Natal
+                ✦ Descubre tu Arcano Natal personal
               </button>
             </div>
           </div>
@@ -375,7 +424,7 @@ export default function DailyRitual() {
             <button
               type="button"
               onClick={() => void fetchHorizon({ bypassCache: true })}
-              className="min-h-[40px] shrink-0 whitespace-nowrap rounded-lg border border-rose-400/50 px-3 py-1.5 font-display text-xs font-semibold text-ivory hover:bg-rose-400/20"
+              className="min-h-[44px] shrink-0 whitespace-nowrap rounded-lg border border-rose-400/50 px-3.5 py-2 font-display text-xs font-semibold text-ivory hover:bg-rose-400/20"
             >
               Reintentar
             </button>
@@ -391,30 +440,41 @@ export default function DailyRitual() {
                 La Carta del Día
               </p>
 
-              <button
-                type="button"
-                onClick={() => setFlipped((f) => !f)}
-                className={`card3d mt-5 aspect-[2/3] w-44 cursor-pointer sm:w-52 ${
-                  flipped ? "flipped" : ""
-                }`}
-                aria-label={
-                  flipped
-                    ? `Carta del día: ${dailyCard.name}. Pulsa para voltear`
-                    : "Revelar la carta del día"
-                }
-              >
-                <div className="card3d-inner">
-                  <div className="card3d-face floaty">
-                    <CardBack className="h-full w-full rounded-[14px] drop-shadow-[0_18px_36px_rgba(0,0,0,0.55)]" />
+              <div className="relative mt-5 flex items-center justify-center">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute h-56 w-44 rounded-full bg-gold-500/15 blur-2xl"
+                />
+                <button
+                  ref={dailyCardBtnRef}
+                  type="button"
+                  onClick={(e) => {
+                    burstFromClick(e, "reveal");
+                    toggleFlipped();
+                  }}
+                  aria-pressed={flipped}
+                  className={`card3d relative aspect-[2/3] w-44 cursor-pointer sm:w-52 ${
+                    flipped ? "flipped" : ""
+                  }`}
+                  aria-label={
+                    flipped
+                      ? `Carta del día: ${dailyCard.name}. Pulsa para voltear`
+                      : "Revelar la carta del día"
+                  }
+                >
+                  <div className="card3d-inner">
+                    <div className="card3d-face floaty">
+                      <CardBack className="arcana-card-shadow h-full w-full rounded-[14px]" />
+                    </div>
+                    <div className="card3d-face card3d-front">
+                      <CardFace
+                        card={dailyCard}
+                        className="pulse-glow h-full w-full rounded-[14px]"
+                      />
+                    </div>
                   </div>
-                  <div className="card3d-face card3d-front">
-                    <CardFace
-                      card={dailyCard}
-                      className="pulse-glow h-full w-full rounded-[14px]"
-                    />
-                  </div>
-                </div>
-              </button>
+                </button>
+              </div>
 
               {!flipped ? (
                 <div className="mt-6 max-w-sm">
@@ -425,7 +485,10 @@ export default function DailyRitual() {
                   </p>
                   <button
                     type="button"
-                    onClick={() => setFlipped(true)}
+                    onClick={() => {
+                      burstAtElement(dailyCardBtnRef.current, "reveal");
+                      toggleFlipped(true);
+                    }}
                     className="mt-5 inline-flex min-h-[46px] shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-gold-500 px-5 py-2.5 font-display text-xs font-bold tracking-wider text-night-950 transition-colors hover:bg-gold-400"
                   >
                     Revelar la carta de hoy
@@ -449,8 +512,14 @@ export default function DailyRitual() {
                   <p className="mt-3 text-base italic leading-relaxed text-parch sm:text-lg">
                     {dailyCard.description}
                   </p>
+                  <p className="mt-2.5 rounded-xl border border-gold-700/30 bg-night-900/65 px-3.5 py-2.5 text-sm italic leading-relaxed text-gold-200">
+                    <strong className="not-italic text-gold-400">
+                      Clave del día:{" "}
+                    </strong>
+                    {dailyEsoteric.soulMeaning}
+                  </p>
 
-                  <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
                       onClick={() =>
@@ -459,41 +528,48 @@ export default function DailyRitual() {
                           singleCard: dailyCard,
                         })
                       }
-                      className="inline-flex min-h-[42px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-gold-500 px-4 py-2 font-display text-xs font-bold tracking-wider text-night-950 transition-colors hover:bg-gold-400"
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-gold-500 px-5 py-2 font-display text-xs font-bold tracking-wider text-night-950 shadow-md shadow-gold-500/15 transition-all hover:bg-gold-400 active:scale-[0.98]"
                     >
                       <Mic className="h-3.5 w-3.5" />
                       Escuchar consejo
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        focusCardInCodex(dailyCard.id);
-                        document
-                          .getElementById("mazo")
-                          ?.scrollIntoView({ behavior: "smooth" });
-                      }}
-                      className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-gold-600/50 px-3.5 py-2 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
-                    >
-                      <BookOpen className="h-3.5 w-3.5" />
-                      Ver ficha completa
-                    </button>
+                    <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          focusCardInCodex(dailyCard.id);
+                          document
+                            .getElementById("mazo")
+                            ?.scrollIntoView({ behavior: "smooth" });
+                        }}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 px-2 py-1.5 text-gold-400 transition-colors hover:text-gold-200"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Ficha en Códice</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={handleCopyAugury}
-                      className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-gold-600/50 px-3.5 py-2 font-display text-xs font-semibold tracking-wider text-parch transition-colors hover:border-gold-400 hover:text-gold-200"
-                      title="Copiar texto del augurio diario para compartir o meditar"
-                    >
-                      <Share2 className="h-3.5 w-3.5 text-gold-400" />
-                      {copiedAugury ? "¡Copiado!" : "Compartir augurio"}
-                    </button>
+                      <span className="text-gold-700/60" aria-hidden="true">·</span>
+
+                      <button
+                        type="button"
+                        onClick={handleCopyAugury}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 px-2 py-1.5 text-parch transition-colors hover:text-gold-200"
+                        title="Copiar texto del augurio diario para compartir o meditar"
+                      >
+                        <Share2 className="h-3.5 w-3.5 text-gold-400" aria-hidden="true" />
+                        <span>{copiedAugury ? "¡Copiado!" : "Compartir augurio"}</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="mt-6 border-t border-gold-700/25 pt-4 text-center text-sm italic text-plum-300">
+            <div
+              aria-live="polite"
+              className="mt-6 border-t border-gold-700/25 pt-4 text-center text-sm italic text-plum-300"
+            >
               {flipped
                 ? "Guardada automáticamente en tu Diario Lunar de hoy."
                 : "Al revelarla, su energía afinará tu Horizonte Diario."}
@@ -567,23 +643,46 @@ export default function DailyRitual() {
                   <span className="font-display text-xs font-bold tracking-[0.16em] text-plum-300">
                     Tu estela reciente
                   </span>
-                  <div className="flex items-center gap-3 text-sm italic">
+                  <div className="flex flex-wrap items-center gap-3 text-sm italic">
                     <button
                       type="button"
                       onClick={handleDrawSeedCard}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 text-gold-300 underline decoration-gold-600/50 underline-offset-4 hover:text-gold-200"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 text-gold-300 underline decoration-gold-600/50 underline-offset-4 hover:text-gold-200"
                     >
-                      <Compass className="h-3.5 w-3.5" />
+                      <Compass className="h-3.5 w-3.5" aria-hidden="true" />
                       Sacar carta guía extra
                     </button>
                     {sessionReadings.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={clearSessionReadings}
-                        className="min-h-[36px] text-plum-400 underline decoration-plum-500/40 underline-offset-4 hover:text-rose-400"
-                      >
-                        Reiniciar
-                      </button>
+                      confirmClearTrail ? (
+                        <span className="inline-flex items-center gap-2 text-xs not-italic">
+                          <span className="text-rose-400">¿Limpiar historial?</span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              clearSessionReadings();
+                              setConfirmClearTrail(false);
+                            }}
+                            className="min-h-[36px] rounded-md border border-rose-500/60 bg-rose-500/15 px-2.5 py-1 font-display font-bold text-rose-300 hover:bg-rose-500 hover:text-night-950"
+                          >
+                            Sí, borrar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearTrail(false)}
+                            className="min-h-[36px] px-2 py-1 text-plum-300 underline underline-offset-4 hover:text-ivory"
+                          >
+                            No
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearTrail(true)}
+                          className="min-h-[44px] text-plum-400 underline decoration-plum-500/40 underline-offset-4 hover:text-rose-400"
+                        >
+                          Limpiar estela
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
@@ -631,8 +730,8 @@ export default function DailyRitual() {
               </div>
             </div>
 
-            {/* Acciones limpias del ritual */}
-            <div className="mt-6 flex flex-wrap items-center gap-2.5 border-t border-gold-700/25 pt-5">
+            {/* Acciones limpias del ritual: 1 CTA principal y acción secundaria discreta */}
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-gold-700/25 pt-5">
               <button
                 type="button"
                 onClick={() =>
@@ -643,7 +742,7 @@ export default function DailyRitual() {
                     extraNotes: `Horóscopo (${activeReading.formattedDate}): ${activeReading.horoscope}\nEco de cartas: ${activeReading.cardEcho}`,
                   })
                 }
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-gold-500 px-4 py-2 font-display text-xs font-bold tracking-wider text-night-950 transition-colors hover:bg-gold-400"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-2 whitespace-nowrap rounded-xl bg-gold-500 px-5 py-2 font-display text-xs font-bold tracking-wider text-night-950 shadow-md shadow-gold-500/15 transition-all hover:bg-gold-400 active:scale-[0.98]"
               >
                 <Mic className="h-4 w-4" aria-hidden="true" />
                 Profundizar por Voz
@@ -652,11 +751,11 @@ export default function DailyRitual() {
               <button
                 type="button"
                 onClick={handleSaveHorizonToJournal}
-                className="inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap rounded-xl border border-gold-500/55 px-4 py-2 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                className="inline-flex min-h-[44px] items-center gap-1.5 px-2 py-2 text-xs font-medium text-gold-400/90 transition-colors hover:text-gold-200"
               >
                 {savedNotice
                   ? "✓ Guardado en Mi Diario"
-                  : "Guardar en Mi Diario Lunar"}
+                  : "Guardar en Mi Diario Lunar →"}
               </button>
             </div>
           </div>

@@ -33,24 +33,81 @@ const UPLOADED_MAJOR_ARCANA_ASSETS = [
   "/assets/aistudio/Gemini_Generated_Image_vl1xddvl1xddvl1x_e7f9f18f.webp",
   "/assets/aistudio/Gemini_Generated_Image_yh4j9jyh4j9jyh4j_ad017c7e.webp",
   "/assets/aistudio/Gemini_Generated_Image_4bbysl4bbysl4bby_167a66d5.webp",
+  "/assets/aistudio/major_el_mago.webp",
+  "/assets/aistudio/major_la_papisa.webp",
+  "/assets/aistudio/major_la_emperatriz.webp",
+  "/assets/aistudio/major_el_emperador.webp",
+  "/assets/aistudio/major_el_hierofante.webp",
+  "/assets/aistudio/major_la_justicia.webp",
+  "/assets/aistudio/major_el_sol.webp",
+  "/assets/aistudio/major_la_templanza.webp",
 ];
 
-const UPLOADED_RAICES_BATCH_ASSETS = [
-  "/assets/aistudio/1763908331123_935f70f0.webp",
-  "/assets/aistudio/1763908337458_6f3c93da.webp",
-  "/assets/aistudio/1763908433232_fc613d82.webp",
-  "/assets/aistudio/1763908519170_c6e940ad.webp",
-  "/assets/aistudio/1763908603157_21cb09a4.webp",
-  "/assets/aistudio/1763909646970_cfce1a8e.webp",
-  "/assets/aistudio/1763909808627_6898960a.webp",
-  "/assets/aistudio/1763910187525_67f814ff.webp",
-  "/assets/aistudio/1763910515927_c811f0ae.webp",
+const UPLOADED_AGUAS_BATCH_ASSETS = [
+  "/assets/aistudio/copas_dos_de_aguas_alt.webp",
+  "/assets/aistudio/copas_nueve_de_aguas_alt.webp",
+  "/assets/aistudio/copas_diez_de_aguas.webp",
+  "/assets/aistudio/copas_guardian_de_aguas_alt.webp",
+  "/assets/aistudio/copas_reina_de_aguas.webp",
+  "/assets/aistudio/copas_rey_de_aguas.webp",
 ];
 
-test("all 38 custom cards map to valid canonical IDs in the 78-card tarot deck", () => {
+const UPLOADED_FUEGOS_BATCH_ASSETS = [
+  "/assets/aistudio/bastos_as_de_fuegos.webp",
+  "/assets/aistudio/bastos_dos_de_fuegos.webp",
+  "/assets/aistudio/bastos_tres_de_fuegos.webp",
+  "/assets/aistudio/bastos_cuatro_de_fuegos.webp",
+  "/assets/aistudio/bastos_cinco_de_fuegos.webp",
+  "/assets/aistudio/bastos_seis_de_fuegos.webp",
+  "/assets/aistudio/bastos_siete_de_fuegos.webp",
+  "/assets/aistudio/bastos_ocho_de_fuegos.webp",
+  "/assets/aistudio/bastos_nueve_de_fuegos.webp",
+  "/assets/aistudio/bastos_diez_de_fuegos.webp",
+  "/assets/aistudio/bastos_paje_de_fuegos.webp",
+  "/assets/aistudio/bastos_caballero_de_fuegos.webp",
+  "/assets/aistudio/bastos_reina_de_fuegos.webp",
+  "/assets/aistudio/bastos_rey_de_fuegos.webp",
+];
+
+const UPLOADED_LUCES_BATCH_ASSETS = [
+  "/assets/aistudio/oros_as_de_luces.webp",
+  "/assets/aistudio/oros_dos_de_luces.webp",
+  "/assets/aistudio/oros_tres_de_luces.webp",
+  "/assets/aistudio/oros_tres_de_luces_alt.webp",
+  "/assets/aistudio/oros_cuatro_de_luces.webp",
+  "/assets/aistudio/oros_cinco_de_luces.webp",
+  "/assets/aistudio/oros_seis_de_luces.webp",
+  "/assets/aistudio/oros_siete_de_luces.webp",
+  "/assets/aistudio/oros_ocho_de_luces.webp",
+  "/assets/aistudio/oros_nueve_de_luces.webp",
+  "/assets/aistudio/oros_diez_de_luces.webp",
+  "/assets/aistudio/oros_paje_de_luces.webp",
+  "/assets/aistudio/oros_caballero_de_luces.webp",
+  "/assets/aistudio/oros_reina_de_luces.webp",
+  "/assets/aistudio/oros_rey_de_luces.webp",
+];
+
+const UPLOADED_VIENTOS_BATCH_ASSETS = [
+  "/assets/aistudio/espadas_as_de_vientos.webp",
+  "/assets/aistudio/espadas_dos_de_vientos.webp",
+  "/assets/aistudio/espadas_tres_de_vientos.webp",
+  "/assets/aistudio/espadas_cuatro_de_vientos.webp",
+  "/assets/aistudio/espadas_cinco_de_vientos.webp",
+  "/assets/aistudio/espadas_seis_de_vientos.webp",
+  "/assets/aistudio/espadas_siete_de_vientos.webp",
+  "/assets/aistudio/espadas_ocho_de_vientos.webp",
+  "/assets/aistudio/espadas_nueve_de_vientos.webp",
+  "/assets/aistudio/espadas_diez_de_vientos.webp",
+  "/assets/aistudio/espadas_paje_de_vientos.webp",
+  "/assets/aistudio/espadas_caballero_de_vientos.webp",
+  "/assets/aistudio/espadas_reina_de_vientos.webp",
+  "/assets/aistudio/espadas_rey_de_vientos.webp",
+];
+
+test("all custom cards map to valid canonical IDs in the 78-card tarot deck", () => {
   assert.equal(DECK.length, 78);
-  assert.equal(AUTHOR_CARD_IDS.length, 38);
-  assert.equal(TOTAL_AUTHOR_ILLUSTRATIONS, 43);
+  assert.equal(AUTHOR_CARD_IDS.length, 78);
+  assert.equal(TOTAL_AUTHOR_ILLUSTRATIONS, 86);
 
   const deckIds = new Set(DECK.map((c) => c.id));
   for (const id of AUTHOR_CARD_IDS) {
@@ -60,13 +117,17 @@ test("all 38 custom cards map to valid canonical IDs in the 78-card tarot deck",
 
   const majors = AUTHOR_CARD_IDS.filter((id) => id.startsWith("major-"));
   const copas = AUTHOR_CARD_IDS.filter((id) => id.startsWith("copas-"));
+  const bastos = AUTHOR_CARD_IDS.filter((id) => id.startsWith("bastos-"));
   const oros = AUTHOR_CARD_IDS.filter((id) => id.startsWith("oros-"));
-  assert.equal(majors.length, 14);
-  assert.equal(copas.length, 11);
-  assert.equal(oros.length, 13);
+  const espadas = AUTHOR_CARD_IDS.filter((id) => id.startsWith("espadas-"));
+  assert.equal(majors.length, 22);
+  assert.equal(copas.length, 14);
+  assert.equal(bastos.length, 14);
+  assert.equal(oros.length, 14);
+  assert.equal(espadas.length, 14);
 });
 
-test("all 17 Major Arcana, 12 Aguas, and 14 Raíces WebP illustrations (43 total) exist on disk, stay under 300KB each, and are uniquely wired", () => {
+test("all 25 Major Arcana, 18 Agua, 14 Fuego, 15 Tierra, and 14 Viento WebP illustrations (86 total) exist on disk, stay under 300KB each, and are uniquely wired", () => {
   const wiredUrls: string[] = [];
   for (const card of Object.values(AUTHOR_GEMINI_CARDS)) {
     wiredUrls.push(card.imageUrl);
@@ -75,13 +136,16 @@ test("all 17 Major Arcana, 12 Aguas, and 14 Raíces WebP illustrations (43 total
     }
   }
 
-  assert.equal(wiredUrls.length, 43);
-  assert.equal(new Set(wiredUrls).size, 43, "Every illustration URL should be unique");
+  assert.equal(wiredUrls.length, 86);
+  assert.equal(new Set(wiredUrls).size, 86, "Every illustration URL should be unique");
 
   const wiredSet = new Set(wiredUrls);
   for (const uploadedUrl of [
     ...UPLOADED_MAJOR_ARCANA_ASSETS,
-    ...UPLOADED_RAICES_BATCH_ASSETS,
+    ...UPLOADED_AGUAS_BATCH_ASSETS,
+    ...UPLOADED_FUEGOS_BATCH_ASSETS,
+    ...UPLOADED_LUCES_BATCH_ASSETS,
+    ...UPLOADED_VIENTOS_BATCH_ASSETS,
   ]) {
     assert.ok(
       wiredSet.has(uploadedUrl),
@@ -105,7 +169,16 @@ test("all 17 Major Arcana, 12 Aguas, and 14 Raíces WebP illustrations (43 total
 test("resolveAuthorCardOverride and buildMergedCustomOverrides switch cleanly between primary and alternate art variants", () => {
   assert.deepEqual(
     [...AUTHOR_VARIANT_CARD_IDS].sort(),
-    ["copas-III", "major-XV", "major-XVI", "major-XVIII", "oros-VIII"]
+    [
+      "copas-II",
+      "copas-III",
+      "copas-IX",
+      "copas-S",
+      "major-XV",
+      "major-XVI",
+      "major-XVIII",
+      "oros-III",
+    ]
   );
 
   for (const cardId of AUTHOR_VARIANT_CARD_IDS) {
@@ -123,8 +196,13 @@ test("resolveAuthorCardOverride and buildMergedCustomOverrides switch cleanly be
   const mergedAlt = buildMergedCustomOverrides({
     "major-XVI": "alt",
     "major-XVIII": "alt",
-    "oros-VIII": "alt",
+    "copas-II": "alt",
+    "oros-III": "alt",
   });
+  assert.equal(
+    mergedAlt["copas-II"].imageUrl,
+    "/assets/aistudio/copas_dos_de_aguas_alt.webp"
+  );
   assert.equal(
     mergedAlt["major-XVI"].imageUrl,
     "/assets/aistudio/Gemini_Generated_Image_luy0tlluy0tlluy0_471fda89.webp"
@@ -134,10 +212,10 @@ test("resolveAuthorCardOverride and buildMergedCustomOverrides switch cleanly be
     "/assets/aistudio/Gemini_Generated_Image_4bbysl4bbysl4bby_167a66d5.webp"
   );
   assert.equal(
-    mergedAlt["oros-VIII"].imageUrl,
-    "/assets/aistudio/1763909808627_6898960a.webp"
+    mergedAlt["oros-III"].imageUrl,
+    "/assets/aistudio/oros_tres_de_luces_alt.webp"
   );
-  assert.equal(mergedAlt["oros-VIII"].framing, "full-bleed");
+  assert.equal(mergedAlt["oros-III"].framing, "full-bleed");
 });
 
 test("getCardFramingCrop returns valid normalized [0..1] crop boxes and Tailwind scale classes", () => {
@@ -152,4 +230,12 @@ test("getCardFramingCrop returns valid normalized [0..1] crop boxes and Tailwind
     assert.ok(crop.sh > 0 && crop.sy + crop.sh <= 1.0001);
     assert.ok(crop.imgScaleClass.includes("scale"));
   }
+
+  assert.equal(AUTHOR_GEMINI_CARDS["copas-X"].framing, "square-inset");
+  assert.equal(AUTHOR_GEMINI_CARDS["oros-II"].framing, "square-sheet");
+  assert.equal(AUTHOR_GEMINI_CARDS["oros-VIII"].framing, "square-tall");
+  assert.equal(AUTHOR_GEMINI_CARDS["oros-X"].framing, "square-sheet");
+  assert.equal(AUTHOR_GEMINI_CARDS["oros-S"].framing, "square-sheet");
+  assert.equal(AUTHOR_GEMINI_CARDS["oros-Q"].framing, "square-compact");
 });
+

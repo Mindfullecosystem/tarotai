@@ -22,6 +22,8 @@ import {
   saveStoredCardOverride,
 } from "../lib/customDeckStorage";
 
+import type { VoiceTranscriptSession } from "../lib/voiceTranscriptHistory";
+
 export type DeckVisualMode = "custom" | "classic";
 
 export interface VoiceOracleLaunchPayload {
@@ -30,6 +32,7 @@ export interface VoiceOracleLaunchPayload {
   drawnCards?: DrawnCard[];
   singleCard?: TarotCardData;
   extraNotes?: string;
+  resumeSession?: VoiceTranscriptSession;
 }
 
 const VARIANTS_STORAGE_KEY = "arcana_card_variants_v1";
@@ -199,13 +202,28 @@ export function CustomDeckProvider({ children }: { children: ReactNode }) {
         if (card.suit === "copas") {
           return {
             ...card,
-            name: card.name.replace("de Copas", "de Aguas"),
+            name: card.name.replace("de Copas", "de Agua"),
           };
         }
         if (card.suit === "oros") {
           return {
             ...card,
-            name: card.name.replace("de Oros", "de Raíces"),
+            name: card.name.replace("de Oros", "de Tierra"),
+          };
+        }
+        if (card.suit === "bastos") {
+          return {
+            ...card,
+            name: card.name.replace("de Bastos", "de Fuego"),
+          };
+        }
+        if (card.suit === "espadas") {
+          return {
+            ...card,
+            name: card.name
+              .replace("de Espadas", "de Viento")
+              .replace(/^Sota /, "Paje ")
+              .replace(/^Caballo /, "Caballero "),
           };
         }
         return card;
@@ -229,10 +247,10 @@ export function CustomDeckProvider({ children }: { children: ReactNode }) {
       deckMode === "custom"
         ? {
             major: "Arcanos Mayores",
-            copas: "Aguas · Emoción",
-            espadas: "Espadas · Aire",
-            bastos: "Bastos · Fuego",
-            oros: "Raíces · Tierra",
+            copas: "Agua · Copas",
+            espadas: "Viento · Espadas",
+            bastos: "Fuego · Bastos",
+            oros: "Tierra · Oros",
           }
         : {
             major: "Arcanos Mayores",

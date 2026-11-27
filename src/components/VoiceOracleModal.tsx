@@ -16,7 +16,14 @@ import {
   type VoiceTranscriptSession,
   type VoiceTranscriptTurn,
 } from "../lib/voiceTranscriptHistory";
+import {
+  buildOracleCycleMemory,
+  type OracleCycleMemory,
+} from "../lib/cycleEvolution";
+import { acquireScrollLock } from "../lib/scrollLock";
+import { Square, Volume2 } from "lucide-react";
 import { buildCustomNoteReading } from "../services/readingSheetExportService";
+import { formatMicrophoneError } from "../lib/creatorMode";
 import { moonPhase } from "./MoonPhase";
 import CardFace from "./CardFace";
 import VoiceTranscriptHistoryPanel from "./VoiceTranscriptHistoryPanel";
@@ -76,6 +83,7 @@ export default function VoiceOracleModal() {
     isConnected,
     isLoggingIn,
     handleLogin,
+    sessionReadings,
     voiceTranscripts,
     syncingVoiceTranscripts,
     upsertVoiceTranscript,
@@ -110,6 +118,7 @@ export default function VoiceOracleModal() {
   const [micMuted, setMicMuted] = useState(false);
   const [textDraft, setTextDraft] = useState("");
   const [transcript, setTranscript] = useState<VoiceTranscriptTurn[]>([]);
+  const [speakingTurnId, setSpeakingTurnId] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const micMutedRef = useRef(false);
@@ -180,6 +189,30 @@ export default function VoiceOracleModal() {
     voiceOraclePayload?.title ||
     "Cámara de Voz del Oráculo";
 
+  const cycleMemory = useMemo<OracleCycleMemory>(() => {
+    let savedBirthDate: string | null = null;
+    if (typeof window !== "undefined") {
+      try {
+        savedBirthDate = window.localStorage.getItem("arcana_birth_date_v1");
+      } catch {
+        savedBirthDate = null;
+      }
+    }
+    return buildOracleCycleMemory({
+      readings: sessionReadings,
+      transcripts: voiceTranscripts,
+      birthDateIso: savedBirthDate,
+      moonPhaseName: resumedSession?.moonPhaseName || currentMoonName,
+      resolveCard,
+    });
+  }, [
+    currentMoonName,
+    resolveCard,
+    resumedSession?.moonPhaseName,
+    sessionReadings,
+    voiceTranscripts,
+  ]);
+
   const contextSummary = useMemo(() => {
     const moon = resumedSession?.moonPhaseName || currentMoonName;
     const lines = [`Fase lunar actual: ${moon}.`];
@@ -202,11 +235,15 @@ export default function VoiceOracleModal() {
     if (!resumedSession && voiceOraclePayload?.extraNotes) {
       lines.push(voiceOraclePayload.extraNotes);
     }
+    if (cycleMemory.hasMemory && cycleMemory.promptText) {
+      lines.push(cycleMemory.promptText);
+    }
     return lines.join("\n");
   }, [
     activeCardsSnapshot,
     activeSessionQuestion,
     currentMoonName,
+    cycleMemory,
     resolvedDeck,
     resumedSession,
     voiceOraclePayload?.extraNotes,
@@ -298,7 +335,46 @@ export default function VoiceOracleModal() {
     oracleEnergyRef.current = 0;
   }, []);
 
+  const stopSpeechPlayback = useCallback(() => {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speech cancel errors
+      }
+    }
+    setSpeakingTurnId(null);
+  }, []);
+
+  const handleToggleSpeakTurn = useCallback(
+    (turn: VoiceTranscriptTurn) => {
+      if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+        return;
+      }
+      if (speakingTurnId === turn.id) {
+        stopSpeechPlayback();
+        return;
+      }
+      stopSpeechPlayback();
+      const utterance = new SpeechSynthesisUtterance(turn.text);
+      utterance.lang = "es-ES";
+      utterance.rate = 0.96;
+      utterance.pitch = voice === "Charon" || voice === "Fenrir" ? 0.9 : 1.02;
+      const voices = window.speechSynthesis.getVoices();
+      const esVoice =
+        voices.find((v) => v.lang.toLowerCase().startsWith("es-es")) ??
+        voices.find((v) => v.lang.toLowerCase().startsWith("es"));
+      if (esVoice) utterance.voice = esVoice;
+      utterance.onend = () => setSpeakingTurnId(null);
+      utterance.onerror = () => setSpeakingTurnId(null);
+      setSpeakingTurnId(turn.id);
+      window.speechSynthesis.speak(utterance);
+    },
+    [speakingTurnId, stopSpeechPlayback, voice]
+  );
+
   const teardownSession = useCallback(() => {
+    stopSpeechPlayback();
     stopScheduledAudio();
 
     if (processorRef.current) {
@@ -340,23 +416,37 @@ export default function VoiceOracleModal() {
     setStatus("idle");
   }, [stopScheduledAudio]);
 
-  // Inicializar sesión limpia al abrir el modal desde fuera
+  // Inicializar sesión limpia o retomada al abrir el modal desde fuera
   useEffect(() => {
     if (isVoiceOracleOpen && !wasOpenRef.current) {
       wasOpenRef.current = true;
       setActiveTab("session");
-      setCurrentSessionId(createSessionId());
-      setResumedSession(null);
-      setTranscript([]);
+      const targetResume = voiceOraclePayload?.resumeSession ?? null;
+      if (targetResume) {
+        setCurrentSessionId(targetResume.id);
+        setResumedSession(targetResume);
+        setVoice(targetResume.voice || "Kore");
+        setTranscript(targetResume.turns);
+        lastSavedSignatureRef.current = JSON.stringify({
+          id: targetResume.id,
+          voice: targetResume.voice,
+          title: targetResume.title,
+          turns: targetResume.turns.map((t) => `${t.role}:${t.text}`),
+        });
+      } else {
+        setCurrentSessionId(createSessionId());
+        setResumedSession(null);
+        setTranscript([]);
+        lastSavedSignatureRef.current = "";
+      }
       setTextDraft("");
       setErrorMsg("");
       setTrialNotice("");
       setFormError("");
-      lastSavedSignatureRef.current = "";
     } else if (!isVoiceOracleOpen && wasOpenRef.current) {
       wasOpenRef.current = false;
     }
-  }, [isVoiceOracleOpen]);
+  }, [isVoiceOracleOpen, voiceOraclePayload]);
 
   // Contador en tiempo real para la prueba de cortesía de 2 minutos de voz en vivo
   useEffect(() => {
@@ -461,6 +551,13 @@ export default function VoiceOracleModal() {
     setStatus("connecting");
 
     try {
+      if (
+        typeof navigator === "undefined" ||
+        !navigator.mediaDevices ||
+        typeof navigator.mediaDevices.getUserMedia !== "function"
+      ) {
+        throw new Error("mediaDevices not supported");
+      }
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: true,
@@ -574,13 +671,7 @@ export default function VoiceOracleModal() {
     } catch (err) {
       teardownSession();
       setStatus("error");
-      setErrorMsg(
-        err instanceof Error && err.name === "NotAllowedError"
-          ? "Permite el acceso al micrófono para hablar en vivo, o consulta al Oráculo por escrito aquí debajo."
-          : err instanceof Error
-          ? err.message
-          : "No fue posible iniciar el micrófono. Puedes escribir tu consulta debajo."
-      );
+      setErrorMsg(formatMicrophoneError(err));
     }
   };
 
@@ -813,18 +904,21 @@ export default function VoiceOracleModal() {
       teardownSession();
       return;
     }
+    const releaseScroll = acquireScrollLock();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         flushSaveCurrentSession();
         teardownSession();
         closeVoiceOracle();
       }
     };
-    window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey, true);
     return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      window.removeEventListener("keydown", onKey, true);
+      releaseScroll();
     };
   }, [
     closeVoiceOracle,
@@ -908,7 +1002,7 @@ export default function VoiceOracleModal() {
               role="tab"
               aria-selected={activeTab === "session"}
               onClick={() => handleSwitchTab("session")}
-              className={`min-h-[42px] whitespace-nowrap rounded-lg px-3 py-2 font-display text-xs font-semibold tracking-wider transition-colors ${
+              className={`min-h-[44px] whitespace-nowrap rounded-lg px-3 py-2 font-display text-xs font-semibold tracking-wider transition-colors ${
                 activeTab === "session"
                   ? "bg-gold-500 text-night-950"
                   : "text-plum-300 hover:text-gold-300"
@@ -921,7 +1015,7 @@ export default function VoiceOracleModal() {
               role="tab"
               aria-selected={activeTab === "history"}
               onClick={() => handleSwitchTab("history")}
-              className={`min-h-[42px] whitespace-nowrap rounded-lg px-3 py-2 font-display text-xs font-semibold tracking-wider tabular-nums transition-colors ${
+              className={`min-h-[44px] whitespace-nowrap rounded-lg px-3 py-2 font-display text-xs font-semibold tracking-wider tabular-nums transition-colors ${
                 activeTab === "history"
                   ? "bg-gold-500 text-night-950"
                   : "text-plum-300 hover:text-gold-300"
@@ -935,7 +1029,7 @@ export default function VoiceOracleModal() {
         {/* Cuerpo desplazable */}
         <div
           ref={modalBodyRef}
-          className="flex-1 space-y-5 overflow-y-auto overscroll-contain p-5 sm:p-6"
+          className="flex-1 space-y-3.5 overflow-y-auto overscroll-contain p-4 sm:p-5"
         >
           {activeTab === "history" ? (
             <VoiceTranscriptHistoryPanel
@@ -976,10 +1070,20 @@ export default function VoiceOracleModal() {
                   <button
                     type="button"
                     onClick={handleStartFreshConsultation}
-                    className="min-h-[40px] whitespace-nowrap rounded-xl border border-gold-700/50 px-3.5 py-1.5 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:border-gold-400"
+                    className="min-h-[44px] whitespace-nowrap rounded-xl border border-gold-700/50 px-3.5 py-2 font-display text-xs font-semibold tracking-wider text-gold-300 transition-colors hover:border-gold-400"
                   >
                     Nueva consulta
                   </button>
+                </div>
+              )}
+
+              {/* Sintonía con la memoria acumulada del Grimorio */}
+              {cycleMemory.hasMemory && cycleMemory.badgeSummary && (
+                <div className="rounded-xl border border-gold-600/35 bg-gold-500/10 px-3.5 py-2.5 text-xs italic text-gold-200">
+                  <span className="font-display font-bold not-italic tracking-wider text-gold-300">
+                    ✦ Sintonizado con tu Grimorio:{" "}
+                  </span>
+                  <span>{cycleMemory.badgeSummary}</span>
                 </div>
               )}
 
@@ -1041,7 +1145,7 @@ export default function VoiceOracleModal() {
                               />
                             </div>
                           )}
-                          <span className="mt-1 max-w-[84px] truncate font-display text-[10px] tracking-wider text-gold-300">
+                          <span className="mt-1 max-w-[88px] truncate font-display text-[11px] tracking-wider text-gold-300">
                             {snap.name}
                           </span>
                         </div>
@@ -1052,12 +1156,12 @@ export default function VoiceOracleModal() {
               )}
 
               {/* Esfera armónica + controles principales de voz */}
-              <div className="flex flex-col items-center rounded-2xl border border-gold-700/35 bg-night-800/60 p-4 text-center">
+              <div className="flex flex-col items-center rounded-2xl border border-gold-700/35 bg-night-800/60 p-3.5 text-center">
                 <canvas
                   ref={waveCanvasRef}
                   width={168}
                   height={168}
-                  className="h-32 w-32 sm:h-36 sm:w-36"
+                  className="h-20 w-20 sm:h-24 sm:w-24"
                   aria-hidden="true"
                 />
 
@@ -1072,7 +1176,7 @@ export default function VoiceOracleModal() {
                       ? "Micrófono en pausa · El Oráculo aguarda"
                       : "Canal de voz abierto · Habla con naturalidad")}
                   {status === "error" &&
-                    "Canal de voz no disponible · Consulta escrita activa"}
+                    "Consulta escrita y lectura en voz alta activas"}
                 </p>
 
                 <p className="mt-1.5 text-sm italic text-parch tabular-nums">
@@ -1090,8 +1194,8 @@ export default function VoiceOracleModal() {
 
                 {errorMsg && (
                   <p
-                    className="mt-2 max-w-md text-sm italic text-rose-300"
-                    role="alert"
+                    className="mt-2 max-w-md rounded-xl border border-gold-600/35 bg-night-950/75 px-3.5 py-2 text-sm italic text-parch"
+                    role="status"
                   >
                     {errorMsg}
                   </p>
@@ -1110,7 +1214,7 @@ export default function VoiceOracleModal() {
                         type="button"
                         onClick={() => setVoice(v.id)}
                         aria-pressed={voice === v.id}
-                        className={`min-h-[40px] whitespace-nowrap rounded-xl border px-3 py-1.5 font-display text-[11px] font-semibold uppercase tracking-wider transition-colors ${
+                        className={`min-h-[44px] whitespace-nowrap rounded-xl border px-3 py-2 font-display text-[11px] font-semibold uppercase tracking-wider transition-colors ${
                           voice === v.id
                             ? "border-gold-400 bg-gold-500 text-night-950"
                             : "border-gold-700/45 text-plum-300 hover:text-gold-300"
@@ -1122,13 +1226,13 @@ export default function VoiceOracleModal() {
                   </div>
                 ) : null}
 
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                <div className="mt-4 flex w-full flex-col items-center justify-center gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:gap-3">
                   {status !== "live" && status !== "connecting" ? (
                     voiceAccess.canStartLiveVoice ? (
                       <button
                         type="button"
                         onClick={startLiveOracle}
-                        className="min-h-[46px] whitespace-nowrap rounded-xl bg-gold-500 px-6 py-2.5 font-display text-xs font-bold uppercase tracking-[0.16em] text-night-950 transition-colors hover:bg-gold-400"
+                        className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl bg-gold-500 px-6 py-2.5 text-center font-display text-xs font-bold uppercase leading-snug tracking-[0.16em] text-night-950 transition-colors hover:bg-gold-400 sm:w-auto sm:whitespace-nowrap"
                       >
                         Iniciar conversación por voz
                       </button>
@@ -1142,7 +1246,7 @@ export default function VoiceOracleModal() {
                             closeVoiceOracle();
                             openCheckout(DIGITAL_PASS_PLAN);
                           }}
-                          className="min-h-[46px] whitespace-nowrap rounded-xl bg-gold-500 px-5 py-2.5 font-display text-xs font-bold uppercase tracking-[0.15em] text-night-950 transition-colors hover:bg-gold-400"
+                          className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl bg-gold-500 px-5 py-2.5 text-center font-display text-xs font-bold uppercase leading-snug tracking-[0.15em] text-night-950 transition-colors hover:bg-gold-400 sm:w-auto sm:whitespace-nowrap"
                         >
                           Activar Voz Ilimitada ({formatEuroPrice(DIGITAL_PASS_PLAN.price)})
                         </button>
@@ -1154,7 +1258,7 @@ export default function VoiceOracleModal() {
                             closeVoiceOracle();
                             openCheckout(LIVE_SESSION_PLAN);
                           }}
-                          className="min-h-[46px] whitespace-nowrap rounded-xl border border-gold-500/60 px-5 py-2.5 font-display text-xs font-semibold uppercase tracking-[0.15em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                          className="inline-flex min-h-[46px] w-full items-center justify-center rounded-xl border border-gold-500/60 px-5 py-2.5 text-center font-display text-xs font-semibold uppercase leading-snug tracking-[0.15em] text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950 sm:w-auto sm:whitespace-nowrap"
                         >
                           Sesión con Elena ({formatEuroPrice(LIVE_SESSION_PLAN.price)})
                         </button>
@@ -1165,7 +1269,7 @@ export default function VoiceOracleModal() {
                       <button
                         type="button"
                         onClick={() => setMicMuted((m) => !m)}
-                        className={`min-h-[46px] whitespace-nowrap rounded-xl border px-5 py-2.5 font-display text-xs font-bold uppercase tracking-wider transition-colors ${
+                        className={`inline-flex min-h-[46px] w-full items-center justify-center whitespace-nowrap rounded-xl border px-5 py-2.5 font-display text-xs font-bold uppercase tracking-wider transition-colors sm:w-auto ${
                           micMuted
                             ? "border-rose-400/60 bg-rose-400/15 text-rose-300"
                             : "border-gold-400 bg-gold-500/20 text-gold-200"
@@ -1179,7 +1283,7 @@ export default function VoiceOracleModal() {
                           flushSaveCurrentSession();
                           teardownSession();
                         }}
-                        className="min-h-[46px] whitespace-nowrap rounded-xl border border-gold-700/60 px-5 py-2.5 font-display text-xs font-semibold uppercase tracking-wider text-plum-300 hover:border-rose-400 hover:text-rose-300"
+                        className="inline-flex min-h-[46px] w-full items-center justify-center whitespace-nowrap rounded-xl border border-gold-700/60 px-5 py-2.5 font-display text-xs font-semibold uppercase tracking-wider text-plum-300 hover:border-rose-400 hover:text-rose-300 sm:w-auto"
                       >
                         Finalizar voz
                       </button>
@@ -1208,10 +1312,40 @@ export default function VoiceOracleModal() {
                           : "text-ivory"
                       }`}
                     >
-                      <span className="mr-2 font-display text-[11px] font-bold not-italic tracking-wider text-gold-400">
-                        {item.role === "oracle" ? "Oráculo:" : "Tú:"}
-                      </span>
-                      {item.text}
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <span className="mr-2 font-display text-[11px] font-bold not-italic tracking-wider text-gold-400">
+                            {item.role === "oracle" ? "Oráculo:" : "Tú:"}
+                          </span>
+                          {item.text}
+                        </div>
+                        {item.role === "oracle" &&
+                          typeof window !== "undefined" &&
+                          "speechSynthesis" in window && (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleSpeakTurn(item)}
+                              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 rounded-lg border border-gold-600/40 bg-night-900/80 px-2.5 py-1 font-display text-[11px] font-semibold not-italic tracking-wider text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+                              aria-label={
+                                speakingTurnId === item.id
+                                  ? "Detener lectura en voz alta"
+                                  : "Escuchar respuesta del Oráculo"
+                              }
+                            >
+                              {speakingTurnId === item.id ? (
+                                <>
+                                  <Square className="h-3 w-3" aria-hidden="true" />
+                                  <span>Detener</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Escuchar</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+                      </div>
                     </div>
                   ))
                 )}
@@ -1221,68 +1355,6 @@ export default function VoiceOracleModal() {
                   </p>
                 )}
               </div>
-
-              {/* Entrada escrita para consultar o continuar una lectura con o sin micrófono */}
-              {status !== "live" && !voiceAccess.canSendWrittenTurn ? (
-                <div className="rounded-xl border border-gold-600/45 bg-night-950/80 p-4 text-center">
-                  <p className="text-base italic text-parch">
-                    Has utilizado tus consultas gratuitas de cortesía en la
-                    Cámara del Oráculo. Tus transcripciones siguen guardadas en
-                    la pestaña <strong className="not-italic text-gold-300">Historial</strong>.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      flushSaveCurrentSession();
-                      teardownSession();
-                      closeVoiceOracle();
-                      openCheckout(DIGITAL_PASS_PLAN);
-                    }}
-                    className="mt-3 min-h-[44px] whitespace-nowrap rounded-xl bg-gold-500 px-5 py-2.5 font-display text-xs font-bold uppercase tracking-[0.15em] text-night-950 transition-colors hover:bg-gold-400"
-                  >
-                    Desbloquear Pase 30 días ({formatEuroPrice(DIGITAL_PASS_PLAN.price)})
-                  </button>
-                </div>
-              ) : (
-                <form
-                  onSubmit={handleSendTextPrompt}
-                  className="space-y-2"
-                  noValidate
-                >
-                  <div className="flex gap-2">
-                    <label htmlFor="oracle-prompt-input" className="sr-only">
-                      Escribe tu pregunta o reflexión para el Oráculo
-                    </label>
-                    <input
-                      id="oracle-prompt-input"
-                      value={textDraft}
-                      onChange={(e) => {
-                        setTextDraft(e.target.value);
-                        if (formError) setFormError("");
-                      }}
-                      disabled={sendingTurn}
-                      placeholder={
-                        status === "live"
-                          ? "Susurra por escrito al Oráculo para que responda con su voz…"
-                          : "Escribe una pregunta o reflexión para el Oráculo…"
-                      }
-                      className="min-h-[46px] flex-1 rounded-xl border border-gold-700/50 bg-night-950/90 px-4 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none disabled:opacity-60"
-                    />
-                    <button
-                      type="submit"
-                      disabled={sendingTurn}
-                      className="min-h-[46px] shrink-0 whitespace-nowrap rounded-xl bg-gold-500 px-5 py-2 font-display text-xs font-bold uppercase tracking-wider text-night-950 transition-colors hover:bg-gold-400 disabled:opacity-50"
-                    >
-                      {sendingTurn ? "Consultando…" : "Enviar"}
-                    </button>
-                  </div>
-                  {formError && (
-                    <p className="text-sm text-rose-300" role="alert">
-                      {formError}
-                    </p>
-                  )}
-                </form>
-              )}
 
               {/* Estado de guardado en espacio de trabajo + acciones de exportación */}
               {transcript.length > 0 && (
@@ -1297,7 +1369,7 @@ export default function VoiceOracleModal() {
                     <button
                       type="button"
                       onClick={() => handleSwitchTab("history")}
-                      className="font-display font-semibold tracking-wider text-gold-300 underline-offset-4 hover:underline"
+                      className="inline-flex min-h-[44px] items-center px-1 font-display font-semibold tracking-wider text-gold-300 underline-offset-4 hover:underline"
                     >
                       Ver en historial →
                     </button>
@@ -1333,6 +1405,71 @@ export default function VoiceOracleModal() {
             </>
           )}
         </div>
+
+        {/* Entrada escrita siempre visible en la parte inferior de la sesión activa */}
+        {activeTab === "session" && (
+          <div className="shrink-0 border-t border-gold-700/35 bg-night-950/90 px-4 py-3 sm:px-5">
+            {status !== "live" && !voiceAccess.canSendWrittenTurn ? (
+              <div className="flex flex-col items-center gap-2 text-center sm:flex-row sm:justify-between sm:text-left">
+                <p className="text-xs italic text-parch sm:text-sm">
+                  Has completado tus consultas escritas de cortesía. El Pase «Círculo Lunar» abre consultas y voz sin límite.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    flushSaveCurrentSession();
+                    teardownSession();
+                    closeVoiceOracle();
+                    openCheckout(DIGITAL_PASS_PLAN);
+                  }}
+                  className="min-h-[44px] shrink-0 rounded-xl bg-gold-500 px-4 py-2 text-center font-display text-xs font-bold uppercase tracking-wider text-night-950 transition-colors hover:bg-gold-400"
+                >
+                  Desbloquear ({formatEuroPrice(DIGITAL_PASS_PLAN.price)})
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleSendTextPrompt}
+                className="space-y-1.5"
+                noValidate
+              >
+                <div className="flex gap-2">
+                  <label htmlFor="oracle-prompt-input" className="sr-only">
+                    Escribe tu pregunta o reflexión para el Oráculo
+                  </label>
+                  <input
+                    id="oracle-prompt-input"
+                    type="text"
+                    value={textDraft}
+                    onChange={(e) => {
+                      setTextDraft(e.target.value);
+                      if (formError) setFormError("");
+                    }}
+                    disabled={sendingTurn}
+                    placeholder={
+                      status === "live"
+                        ? "Susurra por escrito al Oráculo para que responda con su voz…"
+                        : "Escribe una pregunta o reflexión para el Oráculo…"
+                    }
+                    className="min-h-[44px] flex-1 rounded-xl border border-gold-700/50 bg-night-900/90 px-3.5 py-2 text-base text-ivory placeholder:italic placeholder:text-plum-400 focus:border-gold-400 focus:outline-none disabled:opacity-60"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sendingTurn}
+                    className="min-h-[44px] shrink-0 whitespace-nowrap rounded-xl bg-gold-500 px-5 py-2 font-display text-xs font-bold uppercase tracking-wider text-night-950 transition-colors hover:bg-gold-400 disabled:opacity-50"
+                  >
+                    {sendingTurn ? "Consultando…" : "Enviar"}
+                  </button>
+                </div>
+                {formError && (
+                  <p className="text-xs text-rose-300" role="alert">
+                    {formError}
+                  </p>
+                )}
+              </form>
+            )}
+          </div>
+        )}
       </div>
     </div>,
     document.body

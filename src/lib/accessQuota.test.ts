@@ -19,8 +19,9 @@ import {
   evaluateVoiceOracleAccess,
   formatDurationMmSs,
   formatEuroPrice,
-  getIsoWeekKey,
+  getLunarHalfCycleKey,
   isValidEmail,
+  mergeServerPassStatus,
 } from "./accessQuota";
 
 test("pricing ladder matches exact approved commercial tiers", () => {
@@ -34,55 +35,95 @@ test("pricing ladder matches exact approved commercial tiers", () => {
   assert.equal(formatEuroPrice(45), "45,00 €");
 });
 
-test("deep spread flow: 1st free -> needs email -> 2nd free with email -> needs pass -> 1 free next week", () => {
-  const fridayWeek44 = new Date(2026, 9, 30, 12, 0, 0); // Oct 30, 2026
-  const nextWeek45 = new Date(2026, 10, 4, 12, 0, 0); // Nov 4, 2026
+test("deep spread flow: 1st free -> needs email -> 2nd free with email -> needs pass in same lunation -> 1 free in next lunar half-cycle (~15 days)", () => {
+  const initialDay = new Date(2026, 9, 30, 12, 0, 0); // Oct 30, 2026
+  const fiveDaysLaterSameLunation = new Date(2026, 10, 4, 12, 0, 0); // Nov 4, 2026
+  const sixteenDaysLaterNextLunation = new Date(2026, 10, 16, 12, 0, 0); // Nov 16, 2026
 
   let state = createInitialAccessQuotaState();
 
   // 1. Visitor gets 1st 3-card spread free
-  const firstCheck = evaluateSpreadAccess(state, 3, fridayWeek44);
+  const firstCheck = evaluateSpreadAccess(state, 3, initialDay);
   assert.equal(firstCheck.allowed, true);
   assert.equal(firstCheck.reason, "welcome_free");
 
-  state = applyCompletedSpread(state, 3, fridayWeek44);
+  state = applyCompletedSpread(state, 3, initialDay);
 
   // 2. Visitor attempting 2nd 3-card spread must unlock with email
-  const secondCheckNoEmail = evaluateSpreadAccess(state, 3, fridayWeek44);
+  const secondCheckNoEmail = evaluateSpreadAccess(state, 3, initialDay);
   assert.equal(secondCheckNoEmail.allowed, false);
   assert.equal(secondCheckNoEmail.reason, "needs_email");
   assert.equal(secondCheckNoEmail.canSwitchToFreeDailySingle, true);
 
   // 1-card quick spread ("Consejo") is still free today!
-  const singleCardCheck = evaluateSpreadAccess(state, 1, fridayWeek44);
+  const singleCardCheck = evaluateSpreadAccess(state, 1, initialDay);
   assert.equal(singleCardCheck.allowed, true);
   assert.equal(singleCardCheck.reason, "free_daily_single");
 
   // 3. Visitor unlocks with valid email -> 2nd deep spread immediately unlocked
-  state = applyEmailUnlock(state, "Luna@Arcana.es", "Luna", fridayWeek44);
+  state = applyEmailUnlock(state, "Luna@Arcana.es", "Luna", initialDay);
   assert.equal(state.memberEmail, "luna@arcana.es");
-  assert.equal(state.emailUnlockedWeekKey, getIsoWeekKey(fridayWeek44));
+  assert.equal(
+    state.emailUnlockedCycleKey,
+    getLunarHalfCycleKey(initialDay)
+  );
 
-  const secondCheckWithEmail = evaluateSpreadAccess(state, 3, fridayWeek44);
+  const secondCheckWithEmail = evaluateSpreadAccess(state, 3, initialDay);
   assert.equal(secondCheckWithEmail.allowed, true);
   assert.equal(secondCheckWithEmail.reason, "email_bonus");
 
-  state = applyCompletedSpread(state, 3, fridayWeek44);
+  state = applyCompletedSpread(state, 3, initialDay);
 
-  // 4. Attempting 3rd deep spread in the same week prompts Digital Pass / Elena
-  const thirdCheckSameWeek = evaluateSpreadAccess(state, 3, fridayWeek44);
-  assert.equal(thirdCheckSameWeek.allowed, false);
-  assert.equal(thirdCheckSameWeek.reason, "needs_pass");
+  // 4. Attempting 3rd deep spread in the same lunar half-cycle (or 5 days later) prompts Pass
+  const thirdCheckSameCycle = evaluateSpreadAccess(
+    state,
+    3,
+    fiveDaysLaterSameLunation
+  );
+  assert.equal(thirdCheckSameCycle.allowed, false);
+  assert.equal(thirdCheckSameCycle.reason, "needs_pass");
+  assert.ok(
+    thirdCheckSameCycle.nextResetLabel?.includes("Luna"),
+    "Expected nextResetLabel to mention Luna Nueva / Luna Llena"
+  );
 
-  // 5. Next ISO week grants 1 weekly free deep spread to Círculo Lunar member
-  const nextWeekFirst = evaluateSpreadAccess(state, 3, nextWeek45);
-  assert.equal(nextWeekFirst.allowed, true);
-  assert.equal(nextWeekFirst.reason, "weekly_member_free");
+  // 5. Next lunar half-cycle (~15 days later) grants 1 fortnightly free deep spread
+  const nextCycleFirst = evaluateSpreadAccess(
+    state,
+    3,
+    sixteenDaysLaterNextLunation
+  );
+  assert.equal(nextCycleFirst.allowed, true);
+  assert.equal(nextCycleFirst.reason, "lunar_fortnight_free");
 
-  state = applyCompletedSpread(state, 3, nextWeek45);
-  const nextWeekSecond = evaluateSpreadAccess(state, 3, nextWeek45);
-  assert.equal(nextWeekSecond.allowed, false);
-  assert.equal(nextWeekSecond.reason, "needs_pass");
+  state = applyCompletedSpread(state, 3, sixteenDaysLaterNextLunation);
+  const nextCycleSecond = evaluateSpreadAccess(
+    state,
+    3,
+    sixteenDaysLaterNextLunation
+  );
+  assert.equal(nextCycleSecond.allowed, false);
+  assert.equal(nextCycleSecond.reason, "needs_pass");
+});
+
+test("mergeServerPassStatus restores active pass across devices without shortening longer local expiry", () => {
+  const now = new Date(2026, 9, 30, 12, 0, 0);
+  const expiresIn20Days = new Date(now.getTime() + 20 * 86400000).toISOString();
+  const base = createInitialAccessQuotaState();
+
+  const restored = mergeServerPassStatus(
+    base,
+    {
+      email: "  Elena.Consultante@Ejemplo.es ",
+      name: "Clara",
+      expiresAtIso: expiresIn20Days,
+    },
+    now
+  );
+  assert.equal(restored.memberEmail, "elena.consultante@ejemplo.es");
+  assert.equal(restored.memberName, "Clara");
+  assert.equal(evaluateSpreadAccess(restored, 3, now).reason, "pass_active");
+  assert.equal(evaluateVoiceOracleAccess(restored, now).hasPass, true);
 });
 
 test("single-card daily spread resets on the next calendar day", () => {

@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -79,8 +80,10 @@ interface WorkspaceContextValue {
   driveSearch: string;
   arcanaFolder: DriveFileItem | null;
   sessionReadings: CompletedTarotReading[];
+  clearedRevision: number;
   exportReceipts: Record<string, SheetExportResult>;
   upsertSessionReading: (reading: CompletedTarotReading) => void;
+  deleteSessionReading: (readingId: string) => void;
   clearSessionReadings: () => void;
   voiceTranscripts: VoiceTranscriptSession[];
   syncingVoiceTranscripts: boolean;
@@ -183,10 +186,16 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   });
   const [syncingVoiceTranscripts, setSyncingVoiceTranscripts] = useState(false);
 
+  const [clearedRevision, setClearedRevision] = useState(0);
   const [notice, setNotice] = useState<WorkspaceNotice | null>(null);
   const [confirmAction, setConfirmAction] =
     useState<ConfirmWorkspaceAction | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const hydratedSnapshotRef = useRef<{
+    spreadsheet: SpreadsheetDetails | null;
+    tab: SheetTabInfo | null;
+    folder: DriveFileItem | null;
+  }>({ spreadsheet: null, tab: null, folder: null });
 
   const isConnected = Boolean(user && accessToken && !needsAuth);
 
@@ -237,10 +246,37 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const deleteSessionReading = useCallback((readingId: string) => {
+    setSessionReadings((prev) => {
+      const next = prev.filter((item) => item.id !== readingId);
+      try {
+        if (next.length === 0) {
+          window.localStorage.removeItem("arcana_session_readings_v1");
+        } else {
+          window.localStorage.setItem("arcana_session_readings_v1", JSON.stringify(next));
+        }
+      } catch {
+        // Ignorar errores de almacenamiento local
+      }
+      return next;
+    });
+  }, []);
+
   const clearSessionReadings = useCallback(() => {
     setSessionReadings([]);
+    setClearedRevision((n) => n + 1);
     try {
       window.localStorage.removeItem("arcana_session_readings_v1");
+      const flipKeys: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const key = window.localStorage.key(i);
+        if (key && key.startsWith("arcana_daily_flipped_v1:")) {
+          flipKeys.push(key);
+        }
+      }
+      for (const k of flipKeys) {
+        window.localStorage.removeItem(k);
+      }
     } catch {
       // Ignorar errores de almacenamiento local
     }
@@ -431,11 +467,26 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           const rows = await readSheetRows(details.spreadsheetId, firstTab.title);
           setSheetRows(rows);
         }
+        hydratedSnapshotRef.current = {
+          spreadsheet: details,
+          tab: firstTab,
+          folder,
+        };
         return { spreadsheet: details, tab: firstTab };
       }
+      hydratedSnapshotRef.current = {
+        spreadsheet: null,
+        tab: null,
+        folder,
+      };
       return { spreadsheet: null, tab: null };
     } catch (err) {
       handleApiError(err, "No se pudo sincronizar con Google Workspace.");
+      hydratedSnapshotRef.current = {
+        spreadsheet: null,
+        tab: null,
+        folder: null,
+      };
       return { spreadsheet: null, tab: null };
     } finally {
       setLoadingWorkspace(false);
@@ -672,8 +723,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (!isConnected) {
         const ok = await handleLogin();
         if (!ok) return;
-        targetSpreadsheet = selectedSpreadsheet;
-        targetTab = selectedSheetTab;
+        targetSpreadsheet = hydratedSnapshotRef.current.spreadsheet;
+        targetTab = hydratedSnapshotRef.current.tab;
       }
 
       const destinationLine =
@@ -721,6 +772,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
               setSheetRows(rows);
 
               if (exportResult.createdNewSpreadsheet) {
+                const folder = await findArcanaFolder();
+                if (folder) setArcanaFolder(folder);
                 await Promise.all([refreshSpreadsheets(), refreshDriveFiles()]);
               }
 
@@ -754,13 +807,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const requestSaveManuscriptToDrive = useCallback(
     async (params: { name: string; content: string; asGoogleDoc?: boolean }) => {
+      let targetFolder = arcanaFolder;
       if (!isConnected) {
         const ok = await handleLogin();
         if (!ok) return;
+        targetFolder = hydratedSnapshotRef.current.folder;
       }
 
-      const destinationLabel = arcanaFolder
-        ? `Carpeta «${arcanaFolder.name}»`
+      const destinationLabel = targetFolder
+        ? `Carpeta «${targetFolder.name}»`
         : "Carpeta «Arcana · Oráculo de Tarot» (se creará si no existe)";
 
       setConfirmAction({
@@ -776,7 +831,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         onConfirm: () =>
           runConfirmed(async () => {
             try {
-              const folder = arcanaFolder ?? (await createArcanaFolder());
+              const folder = targetFolder ?? (await createArcanaFolder());
               setArcanaFolder(folder);
               const created = await createDriveReadingDocument({
                 name: params.name,
@@ -810,13 +865,15 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   const requestUploadCardImageToDrive = useCallback(
     async (params: { name: string; dataUrl: string }) => {
+      let targetFolder = arcanaFolder;
       if (!isConnected) {
         const ok = await handleLogin();
         if (!ok) return;
+        targetFolder = hydratedSnapshotRef.current.folder;
       }
 
-      const destinationLabel = arcanaFolder
-        ? `Carpeta «${arcanaFolder.name}»`
+      const destinationLabel = targetFolder
+        ? `Carpeta «${targetFolder.name}»`
         : "Carpeta «Arcana · Oráculo de Tarot» (se creará si no existe)";
 
       setConfirmAction({
@@ -832,7 +889,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         onConfirm: () =>
           runConfirmed(async () => {
             try {
-              const folder = arcanaFolder ?? (await createArcanaFolder());
+              const folder = targetFolder ?? (await createArcanaFolder());
               setArcanaFolder(folder);
               const created = await uploadCardImageToDrive({
                 name: params.name,
@@ -1198,8 +1255,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       driveSearch,
       arcanaFolder,
       sessionReadings,
+      clearedRevision,
       exportReceipts,
       upsertSessionReading,
+      deleteSessionReading,
       clearSessionReadings,
       voiceTranscripts,
       syncingVoiceTranscripts,
@@ -1247,8 +1306,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       driveSearch,
       arcanaFolder,
       sessionReadings,
+      clearedRevision,
       exportReceipts,
       upsertSessionReading,
+      deleteSessionReading,
       clearSessionReadings,
       voiceTranscripts,
       syncingVoiceTranscripts,
@@ -1282,7 +1343,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       {notice && (
         <div
           role="status"
-          className="fixed bottom-20 left-4 right-4 z-[105] rounded-xl border border-gold-500/60 bg-night-800/95 px-4 py-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.75)] backdrop-blur-md sm:left-auto sm:right-5 sm:max-w-md lg:bottom-5"
+          className="fixed bottom-20 left-4 right-4 z-[105] rounded-xl border border-gold-500/60 bg-night-800/95 px-4 py-3.5 shadow-[0_20px_50px_rgba(0,0,0,0.75)] backdrop-blur-md sm:left-auto sm:right-5 sm:max-w-md md:bottom-5"
         >
           <div className="flex items-start justify-between gap-4">
             <div>
@@ -1307,7 +1368,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={dismissNotice}
-              className="text-plum-300 transition-colors hover:text-gold-300"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-plum-300 transition-colors hover:bg-night-900/60 hover:text-gold-300"
               aria-label="Cerrar notificación"
             >
               ✕

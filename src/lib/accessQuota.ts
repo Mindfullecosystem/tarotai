@@ -1,6 +1,13 @@
+import {
+  KNOWN_NEW_MOON_UTC,
+  parseLocalIsoDate,
+  SYNODIC_DAYS,
+} from "./dailyHorizon.ts";
+
 export const VOICE_TRIAL_MAX_SECONDS = 120; // 2 minutos de voz en vivo de cortesía
 export const ORACLE_WRITTEN_COURTESY_MAX_TURNS = 3; // 3 intervenciones escritas de cortesía
 export const PASS_DURATION_DAYS = 30; // Acceso de 30 días para el Pase Digital «Círculo Lunar»
+const HALF_LUNATION_MS = (SYNODIC_DAYS / 2) * 86400000;
 
 export type PlanKind =
   | "digital_pass"
@@ -29,8 +36,8 @@ export const DIGITAL_PASS_PLAN: CatalogPlan = {
   duration: "Acceso ilimitado · 30 días",
   includes: [
     "Tiradas profundas de 3 cartas sin límite",
-    "Cámara de Voz en vivo con el Oráculo ilimitada",
-    "Diario Lunar completo y respaldo en la nube",
+    "Oráculo de voz con memoria evolutiva de tu Grimorio",
+    "Lectura de fin de ciclo (30 días) en tu Diario Lunar",
   ],
   ctaLabel: "Activar Pase Círculo Lunar",
 };
@@ -68,14 +75,14 @@ export const LIVE_SESSION_PLAN: CatalogPlan = {
 export const PHYSICAL_DECK_SOLO_PLAN: CatalogPlan = {
   id: "mazo-solo",
   kind: "physical_deck",
-  name: "Mazo Físico «Aguas y Raíces»",
+  name: "Mazo Físico «Agua, Fuego, Tierra y Viento»",
   price: 39.0,
-  duration: "Edición impresa + envío incluido",
+  duration: "78 cartas completas + envío incluido",
   requiresShipping: true,
   includes: [
-    "Baraja de autor de 78 láminas en papel algodón 350 g",
+    "Las 78 cartas completas (Mayores + 4 palos) en algodón 350 g",
     "Cantos dorados mates, estuche rígido y libreto impreso",
-    "Envío certificado con seguimiento a domicilio incluido",
+    "Preparación 24–48 h · Envío certificado con seguimiento",
   ],
   ctaLabel: "Pedir mazo físico (39,00 €)",
 };
@@ -83,14 +90,14 @@ export const PHYSICAL_DECK_SOLO_PLAN: CatalogPlan = {
 export const PHYSICAL_DECK_BUNDLE_PLAN: CatalogPlan = {
   id: "mazo-pack",
   kind: "physical_deck",
-  name: "Pack Mazo Físico + Sesión 45 min",
+  name: "Pack Mazo Completo + Sesión 45 min",
   price: 69.0,
-  duration: "Mazo impreso + 45 min en vivo",
+  duration: "78 cartas impresas + 45 min en vivo",
   tag: "Ahorras 15 €",
   requiresShipping: true,
   requiresSchedule: true,
   includes: [
-    "Mazo físico «Aguas y Raíces» con envío certificado",
+    "Mazo completo «Agua, Fuego, Tierra y Viento» certificado",
     "Sesión Privada 1 a 1 en directo (45 min) con Elena",
     "Grabación íntegra + guía en PDF (valor conjunto 84 €)",
   ],
@@ -126,27 +133,27 @@ export function getLocalDateKey(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
-export function getIsoWeekKey(date: Date = new Date()): string {
-  const tmp = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const dayNum = tmp.getDay() || 7; // 1 (lunes) .. 7 (domingo)
-  tmp.setDate(tmp.getDate() + 4 - dayNum);
-  const yearStart = new Date(tmp.getFullYear(), 0, 1);
-  const weekNo = Math.ceil(
-    ((tmp.getTime() - yearStart.getTime()) / 86400000 + 1) / 7
-  );
-  return `${tmp.getFullYear()}-W${String(weekNo).padStart(2, "0")}`;
+export function getLunarHalfCycleIndex(date: Date = new Date()): number {
+  const noonUtc = parseLocalIsoDate(getLocalDateKey(date));
+  return Math.floor((noonUtc.getTime() - KNOWN_NEW_MOON_UTC) / HALF_LUNATION_MS);
 }
 
-export function getNextMondayFormatted(date: Date = new Date()): string {
-  const tmp = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const dayNum = tmp.getDay() || 7; // 1..7
-  const daysUntilMonday = 8 - dayNum;
-  tmp.setDate(tmp.getDate() + daysUntilMonday);
-  return tmp.toLocaleDateString("es-ES", {
-    weekday: "long",
+export function getLunarHalfCycleKey(date: Date = new Date()): string {
+  return `LH-${getLunarHalfCycleIndex(date)}`;
+}
+
+export function getNextLunarPhaseResetFormatted(
+  date: Date = new Date()
+): string {
+  const nextHalfIdx = getLunarHalfCycleIndex(date) + 1;
+  const nextTransitionMs = KNOWN_NEW_MOON_UTC + nextHalfIdx * HALF_LUNATION_MS;
+  const nextDate = new Date(nextTransitionMs);
+  const phaseLabel = nextHalfIdx % 2 === 0 ? "Luna Nueva" : "Luna Llena";
+  const formattedDay = nextDate.toLocaleDateString("es-ES", {
     day: "numeric",
     month: "long",
   });
+  return `próxima ${phaseLabel} (${formattedDay})`;
 }
 
 export function formatDurationMmSs(seconds: number): string {
@@ -161,10 +168,10 @@ export interface AccessQuotaState {
   memberEmail: string;
   memberName: string;
   emailUnlockedAtIso: string | null;
-  emailUnlockedWeekKey: string | null;
+  emailUnlockedCycleKey: string | null;
   passExpiresAtIso: string | null;
   totalDeepSpreadsUsed: number;
-  deepSpreadsByWeek: Record<string, number>;
+  deepSpreadsByCycle: Record<string, number>;
   singleSpreadsByDate: Record<string, number>;
   voiceSecondsUsed: number;
   oracleWrittenTurnsUsed: number;
@@ -175,10 +182,10 @@ export function createInitialAccessQuotaState(): AccessQuotaState {
     memberEmail: "",
     memberName: "",
     emailUnlockedAtIso: null,
-    emailUnlockedWeekKey: null,
+    emailUnlockedCycleKey: null,
     passExpiresAtIso: null,
     totalDeepSpreadsUsed: 0,
-    deepSpreadsByWeek: {},
+    deepSpreadsByCycle: {},
     singleSpreadsByDate: {},
     voiceSecondsUsed: 0,
     oracleWrittenTurnsUsed: 0,
@@ -206,9 +213,9 @@ export function sanitizeAccessQuotaState(raw: unknown): AccessQuotaState {
     memberName: typeof obj.memberName === "string" ? obj.memberName.trim() : "",
     emailUnlockedAtIso:
       typeof obj.emailUnlockedAtIso === "string" ? obj.emailUnlockedAtIso : null,
-    emailUnlockedWeekKey:
-      typeof obj.emailUnlockedWeekKey === "string"
-        ? obj.emailUnlockedWeekKey
+    emailUnlockedCycleKey:
+      typeof obj.emailUnlockedCycleKey === "string"
+        ? obj.emailUnlockedCycleKey
         : null,
     passExpiresAtIso:
       typeof obj.passExpiresAtIso === "string" ? obj.passExpiresAtIso : null,
@@ -218,7 +225,7 @@ export function sanitizeAccessQuotaState(raw: unknown): AccessQuotaState {
       obj.totalDeepSpreadsUsed >= 0
         ? Math.floor(obj.totalDeepSpreadsUsed)
         : 0,
-    deepSpreadsByWeek: cleanNumberMap(obj.deepSpreadsByWeek),
+    deepSpreadsByCycle: cleanNumberMap(obj.deepSpreadsByCycle),
     singleSpreadsByDate: cleanNumberMap(obj.singleSpreadsByDate),
     voiceSecondsUsed:
       typeof obj.voiceSecondsUsed === "number" &&
@@ -263,7 +270,7 @@ export type SpreadAccessReason =
   | "daily_single_exhausted"
   | "welcome_free"
   | "email_bonus"
-  | "weekly_member_free"
+  | "lunar_fortnight_free"
   | "needs_email"
   | "needs_pass";
 
@@ -319,7 +326,7 @@ export function evaluateSpreadAccess(
     };
   }
 
-  // Tiradas profundas (3 cartas)
+  // Tiradas profundas (3 cartas): 1.ª bienvenida gratis -> correo -> 2.ª inmediata -> 1 por cada Luna Nueva / Luna Llena (~14,7 días)
   const hasEmail = Boolean(state.memberEmail.trim());
   if (!hasEmail) {
     if (state.totalDeepSpreadsUsed < 1) {
@@ -340,33 +347,34 @@ export function evaluateSpreadAccess(
     };
   }
 
-  const weekKey = getIsoWeekKey(now);
-  const usedThisWeek = state.deepSpreadsByWeek[weekKey] ?? 0;
-  const weeklyAllowance = state.emailUnlockedWeekKey === weekKey ? 2 : 1;
+  const cycleKey = getLunarHalfCycleKey(now);
+  const usedThisCycle = state.deepSpreadsByCycle[cycleKey] ?? 0;
+  const cycleAllowance = state.emailUnlockedCycleKey === cycleKey ? 2 : 1;
 
-  if (usedThisWeek < weeklyAllowance) {
-    const remaining = weeklyAllowance - usedThisWeek;
-    const isBonus = state.emailUnlockedWeekKey === weekKey && usedThisWeek === 1;
+  if (usedThisCycle < cycleAllowance) {
+    const remaining = cycleAllowance - usedThisCycle;
+    const isBonus =
+      state.emailUnlockedCycleKey === cycleKey && usedThisCycle === 1;
     return {
       allowed: true,
-      reason: isBonus ? "email_bonus" : "weekly_member_free",
+      reason: isBonus ? "email_bonus" : "lunar_fortnight_free",
       statusText: isBonus
         ? `Círculo Lunar (${state.memberEmail}) · Tu 2.ª lectura profunda desbloqueada está lista`
         : `Círculo Lunar (${state.memberEmail}) · ${remaining} ${
             remaining === 1
-              ? "lectura profunda gratuita disponible"
-              : "lecturas profundas gratuitas disponibles"
-          } esta semana`,
+              ? "lectura profunda de cortesía disponible"
+              : "lecturas profundas de cortesía disponibles"
+          } en esta lunación`,
       canSwitchToFreeDailySingle: freeSingleAvailableToday,
     };
   }
 
-  const nextMonday = getNextMondayFormatted(now);
+  const nextLunarPhase = getNextLunarPhaseResetFormatted(now);
   return {
     allowed: false,
     reason: "needs_pass",
-    statusText: `Lecturas gratuitas de esta semana completadas · Próxima tirada de cortesía el ${nextMonday}`,
-    nextResetLabel: nextMonday,
+    statusText: `Cortesía lunar completada · Próxima lectura profunda gratuita en la ${nextLunarPhase}`,
+    nextResetLabel: `la ${nextLunarPhase}`,
     canSwitchToFreeDailySingle: freeSingleAvailableToday,
   };
 }
@@ -387,13 +395,13 @@ export function applyCompletedSpread(
     };
   }
 
-  const weekKey = getIsoWeekKey(now);
+  const cycleKey = getLunarHalfCycleKey(now);
   return {
     ...state,
     totalDeepSpreadsUsed: state.totalDeepSpreadsUsed + 1,
-    deepSpreadsByWeek: {
-      ...state.deepSpreadsByWeek,
-      [weekKey]: (state.deepSpreadsByWeek[weekKey] ?? 0) + 1,
+    deepSpreadsByCycle: {
+      ...state.deepSpreadsByCycle,
+      [cycleKey]: (state.deepSpreadsByCycle[cycleKey] ?? 0) + 1,
     },
   };
 }
@@ -408,13 +416,13 @@ export function applyEmailUnlock(
   if (!isValidEmail(cleanEmail)) {
     throw new Error("Correo electrónico no válido.");
   }
-  const weekKey = getIsoWeekKey(now);
+  const cycleKey = getLunarHalfCycleKey(now);
   return {
     ...state,
     memberEmail: cleanEmail,
     memberName: name.trim() || state.memberName,
     emailUnlockedAtIso: state.emailUnlockedAtIso ?? now.toISOString(),
-    emailUnlockedWeekKey: state.emailUnlockedWeekKey ?? weekKey,
+    emailUnlockedCycleKey: state.emailUnlockedCycleKey ?? cycleKey,
   };
 }
 
@@ -438,10 +446,36 @@ export function applyPassActivation(
     emailUnlockedAtIso:
       state.emailUnlockedAtIso ??
       (cleanEmail && isValidEmail(cleanEmail) ? now.toISOString() : null),
-    emailUnlockedWeekKey:
-      state.emailUnlockedWeekKey ??
-      (cleanEmail && isValidEmail(cleanEmail) ? getIsoWeekKey(now) : null),
+    emailUnlockedCycleKey:
+      state.emailUnlockedCycleKey ??
+      (cleanEmail && isValidEmail(cleanEmail) ? getLunarHalfCycleKey(now) : null),
     passExpiresAtIso: nextExpiry.toISOString(),
+  };
+}
+
+export function mergeServerPassStatus(
+  state: AccessQuotaState,
+  serverPass: { email: string; name?: string; expiresAtIso: string },
+  now: Date = new Date()
+): AccessQuotaState {
+  const cleanEmail = serverPass.email.trim().toLowerCase();
+  const serverExpMs = Date.parse(serverPass.expiresAtIso);
+  if (!isValidEmail(cleanEmail) || Number.isNaN(serverExpMs) || serverExpMs <= now.getTime()) {
+    return state;
+  }
+  const localExpMs = state.passExpiresAtIso ? Date.parse(state.passExpiresAtIso) : 0;
+  const bestExpiryIso =
+    Number.isFinite(localExpMs) && localExpMs > serverExpMs
+      ? state.passExpiresAtIso!
+      : new Date(serverExpMs).toISOString();
+
+  return {
+    ...state,
+    memberEmail: cleanEmail,
+    memberName: serverPass.name?.trim() || state.memberName,
+    emailUnlockedAtIso: state.emailUnlockedAtIso ?? now.toISOString(),
+    emailUnlockedCycleKey: state.emailUnlockedCycleKey ?? getLunarHalfCycleKey(now),
+    passExpiresAtIso: bestExpiryIso,
   };
 }
 

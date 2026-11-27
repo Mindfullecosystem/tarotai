@@ -10,11 +10,13 @@ import {
 } from "lucide-react";
 import {
   calculateTarotBirthProfile,
+  parseIsoBirthDate,
   type TarotBirthProfile,
 } from "../lib/birthCard";
+import { acquireScrollLock } from "../lib/scrollLock";
 import { useCustomDeck } from "../context/CustomDeckContext";
 import { useWorkspace } from "../context/WorkspaceContext";
-import { buildCustomNoteReading } from "../services/readingSheetExportService";
+import { buildCompletedThreeCardReading } from "../services/readingSheetExportService";
 import CardFace from "./CardFace";
 
 interface BirthCardModalProps {
@@ -29,13 +31,13 @@ export default function BirthCardModal({
   onClose,
 }: BirthCardModalProps) {
   const { resolveCard, openVoiceOracle } = useCustomDeck();
-  const { upsertSessionReading } = useWorkspace();
+  const { upsertSessionReading, clearedRevision } = useWorkspace();
 
   const [birthDate, setBirthDate] = useState<string>(() => {
     if (typeof window === "undefined") return "1994-06-21";
     try {
       const saved = window.localStorage.getItem(STORAGE_KEY);
-      if (saved && /^\d{4}-\d{2}-\d{2}$/.test(saved)) return saved;
+      if (saved && parseIsoBirthDate(saved)) return saved;
     } catch {
       // ignore
     }
@@ -46,14 +48,9 @@ export default function BirthCardModal({
   const [savedToJournal, setSavedToJournal] = useState(false);
 
   const profile = useMemo<TarotBirthProfile | null>(() => {
-    if (!birthDate) return null;
-    const parts = birthDate.split("-");
-    if (parts.length !== 3) return null;
-    const year = parseInt(parts[0], 10);
-    const month = parseInt(parts[1], 10);
-    const day = parseInt(parts[2], 10);
-    if (isNaN(year) || isNaN(month) || isNaN(day)) return null;
-    return calculateTarotBirthProfile(day, month, year);
+    const parsed = parseIsoBirthDate(birthDate);
+    if (!parsed) return null;
+    return calculateTarotBirthProfile(parsed.day, parsed.month, parsed.year);
   }, [birthDate]);
 
   const handleDateChange = (newDate: string) => {
@@ -89,7 +86,7 @@ export default function BirthCardModal({
       `Misión de Vida: ${profile.lifeGift}`,
       `Desafío Álmico: ${profile.soulChallenge}`,
       `Mantra de Anclaje: ${profile.anchorMantra}`,
-      `https://ais-dev-ydk6jktnf2gljx7qun2cr3-245491840265.europe-west2.run.app`,
+      typeof window !== "undefined" ? window.location.origin : "https://arcana-tarot.app",
     ]
       .filter(Boolean)
       .join("\n");
@@ -105,35 +102,41 @@ export default function BirthCardModal({
 
   const handleSaveToJournal = () => {
     if (!profile || !resolvedPrimary) return;
-    const reading = buildCustomNoteReading({
-      question: `Mi Arcano Natal: ${resolvedPrimary.name} (${profile.primaryNumeral})`,
-      cardsText: resolvedSoul
-        ? `${resolvedPrimary.name} + ${resolvedSoul.name}`
-        : resolvedPrimary.name,
-      notes: [
-        `Fecha natal: ${profile.dateIso}`,
-        `Signo: ${profile.zodiacSign.name} (${profile.zodiacSign.element} · ${profile.zodiacSign.planet})`,
-        `Don de vida: ${profile.lifeGift}`,
-        `Desafío: ${profile.soulChallenge}`,
-        `Mantra: ${profile.anchorMantra}`,
-      ].join(" · "),
+    const drawnCards = resolvedSoul
+      ? [
+          { card: resolvedPrimary, reversed: false },
+          { card: resolvedSoul, reversed: false },
+        ]
+      : [{ card: resolvedPrimary, reversed: false }];
+
+    const reading = buildCompletedThreeCardReading({
+      id: `NATAL-${profile.dateIso.replace(/-/g, "")}`,
+      drawn: drawnCards,
+      positions: resolvedSoul
+        ? ["Arcano de Vida", "Arcano del Alma"]
+        : ["Arcano de Vida"],
+      question: `Mi Arcano Natal (${profile.dateIso}): ${resolvedPrimary.name} (${profile.primaryNumeral})`,
+      spreadLabel: "Arcano Natal & Sendero de Vida",
+      synthesis: `${profile.esotericSummary} Don natural: ${profile.lifeGift} Desafío álmico: ${profile.soulChallenge}`,
+      personalNotes: `Signo solar ${profile.zodiacSign.name} (${profile.zodiacSign.element} · ${profile.zodiacSign.planet}) · Mantra: ${profile.anchorMantra}`,
     });
 
-    upsertSessionReading({
-      ...reading,
-      spreadLabel: "Arcano Natal & Sendero de Vida",
-    });
+    upsertSessionReading(reading);
     setSavedToJournal(true);
   };
 
   useEffect(() => {
+    setSavedToJournal(false);
+  }, [clearedRevision, isOpen]);
+
+  useEffect(() => {
     if (!isOpen) return;
+    const releaseScroll = acquireScrollLock();
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      releaseScroll();
     };
   }, [isOpen, onClose]);
 
@@ -172,10 +175,10 @@ export default function BirthCardModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-gold-600/40 bg-night-900 text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
+            className="flex h-11 w-11 items-center justify-center rounded-xl border border-gold-600/40 bg-night-900 text-gold-300 transition-colors hover:bg-gold-500 hover:text-night-950"
             aria-label="Cerrar"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
@@ -203,7 +206,7 @@ export default function BirthCardModal({
                   min="1910-01-01"
                   max="2035-12-31"
                   onChange={(e) => handleDateChange(e.target.value)}
-                  className="rounded-xl border border-gold-600/50 bg-night-900 px-4 py-2 font-display text-sm font-semibold text-gold-200 shadow-inner focus:border-gold-400 focus:outline-none"
+                  className="min-h-[44px] rounded-xl border border-gold-600/50 bg-night-900 px-4 py-2 font-display text-sm font-semibold text-gold-200 shadow-inner focus:border-gold-400 focus:outline-none"
                 />
               </div>
             </div>
@@ -211,6 +214,19 @@ export default function BirthCardModal({
         </div>
 
         {/* Contenido revelado del Arcano Natal */}
+        {!profile || !resolvedPrimary ? (
+          <div className="p-8 text-center" role="status">
+            <p className="font-display text-sm font-semibold uppercase tracking-[0.16em] text-gold-400">
+              Esperando tu fecha natal
+            </p>
+            <p className="mx-auto mt-2 max-w-md text-base italic text-parch">
+              Selecciona una fecha válida (día, mes y año entre 1900 y 2100) en
+              el selector superior para revelar tu Arcano de Vida y tu Arcano del
+              Alma.
+            </p>
+          </div>
+        ) : null}
+
         {profile && resolvedPrimary && (
           <div className="p-6 sm:p-8">
             <div className="grid grid-cols-1 items-start gap-8 md:grid-cols-[240px_1fr]">
@@ -240,7 +256,7 @@ export default function BirthCardModal({
                       />
                     </div>
                     <div className="min-w-0 flex-1 text-left">
-                      <p className="font-display text-[10px] font-bold uppercase tracking-wider text-gold-400">
+                      <p className="font-display text-[11px] font-bold uppercase tracking-wider text-gold-400">
                         Arcano del Alma ({profile.soulNumeral})
                       </p>
                       <p className="truncate font-display text-xs font-bold text-gold-200">
@@ -310,11 +326,11 @@ export default function BirthCardModal({
                 </div>
 
                 {/* Botones de acción */}
-                <div className="flex flex-wrap items-center gap-3 border-t border-gold-700/25 pt-5">
+                <div className="flex flex-col gap-2.5 border-t border-gold-700/25 pt-5 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
                   <button
                     type="button"
                     onClick={handleCopy}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-gold-500 px-4 py-2 font-display text-xs font-bold tracking-wider text-night-950 transition-colors hover:bg-gold-400"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gold-500 px-4 py-2 font-display text-xs font-bold tracking-wider text-night-950 transition-colors hover:bg-gold-400 sm:w-auto"
                   >
                     {copied ? (
                       <>
@@ -333,7 +349,7 @@ export default function BirthCardModal({
                     type="button"
                     onClick={handleSaveToJournal}
                     disabled={savedToJournal}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-gold-600/50 bg-night-950/80 px-4 py-2 font-display text-xs font-semibold tracking-wider text-gold-200 transition-colors hover:border-gold-400 hover:text-gold-100 disabled:opacity-60"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-gold-600/50 bg-night-950/80 px-4 py-2 font-display text-xs font-semibold tracking-wider text-gold-200 transition-colors hover:border-gold-400 hover:text-gold-100 disabled:opacity-60 sm:w-auto"
                   >
                     {savedToJournal ? (
                       <>
@@ -359,7 +375,7 @@ export default function BirthCardModal({
                         extraNotes: `Arcano Natal: ${resolvedPrimary.name} (${profile.primaryNumeral})\nSigno: ${profile.zodiacSign.name}\nDon: ${profile.lifeGift}\nDesafío: ${profile.soulChallenge}`,
                       });
                     }}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-gold-700/40 bg-night-950/60 px-4 py-2 font-display text-xs font-semibold tracking-wider text-plum-300 transition-colors hover:text-gold-300"
+                    className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-gold-700/40 bg-night-950/60 px-4 py-2 font-display text-xs font-semibold tracking-wider text-plum-300 transition-colors hover:text-gold-300 sm:w-auto"
                   >
                     <Mic className="h-4 w-4" />
                     Preguntar al Oráculo de Voz

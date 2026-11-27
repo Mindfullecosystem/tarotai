@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
+import { acquireScrollLock } from "../lib/scrollLock";
 
 export interface ConfirmWorkspaceAction {
   title: string;
@@ -20,14 +21,14 @@ export default function ConfirmWorkspaceModal({
   onClose: () => void;
 }) {
   useEffect(() => {
+    const releaseScroll = acquireScrollLock();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !busy) onClose();
     };
     window.addEventListener("keydown", onKey);
-    document.body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = "";
+      releaseScroll();
     };
   }, [busy, onClose]);
 
@@ -74,12 +75,12 @@ export default function ConfirmWorkspaceModal({
             </ul>
           )}
 
-          <div className="mt-6 flex flex-wrap justify-end gap-3">
+          <div className="mt-6 flex flex-col-reverse justify-end gap-2.5 sm:flex-row sm:gap-3">
             <button
               type="button"
               disabled={busy}
               onClick={onClose}
-              className="rounded-full border border-gold-600/50 px-5 py-2.5 font-display text-[11px] font-semibold uppercase tracking-[0.2em] text-plum-300 transition-colors hover:border-gold-400 hover:text-ivory disabled:opacity-50"
+              className="inline-flex min-h-[44px] w-full items-center justify-center rounded-full border border-gold-600/50 px-5 py-2.5 font-display text-[11px] font-semibold uppercase tracking-[0.2em] text-plum-300 transition-colors hover:border-gold-400 hover:text-ivory disabled:opacity-50 sm:w-auto"
             >
               Cancelar
             </button>
@@ -87,7 +88,7 @@ export default function ConfirmWorkspaceModal({
               type="button"
               disabled={busy}
               onClick={action.onConfirm}
-              className={`rounded-full px-6 py-2.5 font-display text-[11px] font-bold uppercase tracking-[0.2em] transition-all disabled:cursor-wait disabled:opacity-70 ${
+              className={`inline-flex min-h-[44px] w-full items-center justify-center rounded-full px-6 py-2.5 font-display text-[11px] font-bold uppercase tracking-[0.2em] transition-all disabled:cursor-wait disabled:opacity-70 sm:w-auto ${
                 action.destructive
                   ? "bg-rose-400 text-night-950 hover:brightness-110"
                   : "bg-gold-500 text-night-950 hover:brightness-110"

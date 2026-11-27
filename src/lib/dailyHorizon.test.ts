@@ -5,7 +5,10 @@ import {
   buildHorizonCacheKey,
   composeDeterministicDailyHorizon,
   computeElementalResonance,
+  computeLunarPhaseInfo,
   extractPulledCardsHistory,
+  formatLocalDateIso,
+  getLunarPhaseWithArticle,
   getSolarZodiacForDate,
   parseLocalIsoDate,
   parseSheetCardSlot,
@@ -20,11 +23,36 @@ test("getSolarZodiacForDate resolves tropical zodiac signs across seasons and cu
   assert.equal(getSolarZodiacForDate(parseLocalIsoDate("2026-02-02")).id, "acuario");
 });
 
-test("parseSheetCardSlot matches classic and personalized Aguas/Raices names and orientation", () => {
-  const customTwoWaters = parseSheetCardSlot("Dos de Aguas (II · Al derecho)", DECK);
+test("parseSheetCardSlot matches classic, Agua/Fuego/Tierra/Viento, and legacy suit names", () => {
+  const customTwoWaters = parseSheetCardSlot("Dos de Agua (II · Al derecho)", DECK);
   assert.ok(customTwoWaters);
   assert.equal(customTwoWaters.card.id, "copas-II");
   assert.equal(customTwoWaters.reversed, false);
+
+  const customPageFires = parseSheetCardSlot("Paje de Fuego (S · Al derecho)", DECK);
+  assert.ok(customPageFires);
+  assert.equal(customPageFires.card.id, "bastos-S");
+  assert.equal(customPageFires.reversed, false);
+
+  const customKnightEarth = parseSheetCardSlot("Caballero de Tierra (C · Invertida)", DECK);
+  assert.ok(customKnightEarth);
+  assert.equal(customKnightEarth.card.id, "oros-C");
+  assert.equal(customKnightEarth.reversed, true);
+
+  const customKingWinds = parseSheetCardSlot("Rey de Viento (K · Al derecho)", DECK);
+  assert.ok(customKingWinds);
+  assert.equal(customKingWinds.card.id, "espadas-K");
+  assert.equal(customKingWinds.reversed, false);
+
+  const legacyKnightLights = parseSheetCardSlot("Caballero de Luces (C · Invertida)", DECK);
+  assert.ok(legacyKnightLights);
+  assert.equal(legacyKnightLights.card.id, "oros-C");
+  assert.equal(legacyKnightLights.reversed, true);
+
+  const legacyTenRoots = parseSheetCardSlot("Diez de Raíces (X · Al derecho)", DECK);
+  assert.ok(legacyTenRoots);
+  assert.equal(legacyTenRoots.card.id, "oros-X");
+  assert.equal(legacyTenRoots.reversed, false);
 
   const reversedStar = parseSheetCardSlot("La Estrella (XVII · Invertida)", DECK);
   assert.ok(reversedStar);
@@ -161,4 +189,41 @@ test("computeElementalResonance and buildHorizonCacheKey respond to pulled card 
   const keyBefore = buildHorizonCacheKey({ dateIso: "2026-10-28", pulledCards: [] });
   const keyAfter = buildHorizonCacheKey({ dateIso: "2026-10-28", pulledCards: earthCards });
   assert.notEqual(keyBefore, keyAfter);
+});
+
+test("getLunarPhaseWithArticle applies correct Spanish grammatical gender and no 'la cuarto' errors", () => {
+  assert.equal(getLunarPhaseWithArticle("Cuarto creciente"), "el cuarto creciente");
+  assert.equal(getLunarPhaseWithArticle("Cuarto menguante"), "el cuarto menguante");
+  assert.equal(getLunarPhaseWithArticle("Luna llena"), "la luna llena");
+  assert.equal(getLunarPhaseWithArticle("Creciente iluminante"), "la creciente iluminante");
+
+  const horizon = composeDeterministicDailyHorizon({
+    dateIso: "2026-11-15",
+    zodiacSignId: "auto",
+    pulledCards: [],
+  });
+  const lunar = computeLunarPhaseInfo(parseLocalIsoDate("2026-11-15"));
+  assert.equal(horizon.moonPhaseName, lunar.name);
+  assert.equal(horizon.horoscope.includes("la cuarto"), false);
+});
+
+test("formatLocalDateIso + parseLocalIsoDate keeps lunar phase consistent regardless of hour of day", () => {
+  const earlyMorning = new Date(2026, 10, 15, 2, 18, 0);
+  const lateEvening = new Date(2026, 10, 15, 23, 50, 0);
+  const earlyPhase = computeLunarPhaseInfo(parseLocalIsoDate(formatLocalDateIso(earlyMorning)));
+  const latePhase = computeLunarPhaseInfo(parseLocalIsoDate(formatLocalDateIso(lateEvening)));
+  assert.equal(earlyPhase.name, "Cuarto creciente");
+  assert.equal(latePhase.name, earlyPhase.name);
+});
+
+test("parseSheetCardSlot resolves custom names like La Papisa and Viento/Tierra/Fuego/Agua back to canonical DECK", () => {
+  const papisa = parseSheetCardSlot("La Papisa (Invertida)", DECK);
+  assert.ok(papisa);
+  assert.equal(papisa.card.id, "major-II");
+  assert.equal(papisa.reversed, true);
+
+  const pajeViento = parseSheetCardSlot("Paje de Viento", DECK);
+  assert.ok(pajeViento);
+  assert.equal(pajeViento.card.id, "espadas-S");
+  assert.equal(pajeViento.reversed, false);
 });

@@ -397,7 +397,7 @@ export default function VoiceTranscriptHistoryPanel({
                                 onDeleteSession(session.id);
                                 setPendingDeleteId(null);
                               }}
-                              className="min-h-[44px] whitespace-nowrap rounded-xl bg-rose-500/90 px-3.5 py-2 font-display text-xs font-bold tracking-wider text-ivory hover:bg-rose-500"
+                              className="min-h-[44px] whitespace-nowrap rounded-xl bg-rose-600 px-3.5 py-2 font-display text-xs font-bold tracking-wider text-white hover:bg-rose-500"
                             >
                               Confirmar borrado
                             </button>

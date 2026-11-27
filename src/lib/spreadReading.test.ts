@@ -21,10 +21,10 @@ test("SPREAD_SCHEMAS includes 5 tarot spreads with valid position counts", () =>
   assert.equal(getSpreadSchema("consejo").cardCount, 1);
 });
 
-test("filterDeckByPool returns only the 38 illustrated cards in illustrated mode", () => {
+test("filterDeckByPool returns only illustrated cards in illustrated mode", () => {
   const illustratedSet = new Set(AUTHOR_CARD_IDS);
   const filtered = filterDeckByPool(DECK, "illustrated", illustratedSet);
-  assert.equal(filtered.length, 38);
+  assert.equal(filtered.length, AUTHOR_CARD_IDS.length);
   assert.ok(filtered.every((c) => illustratedSet.has(c.id)));
 
   const full = filterDeckByPool(DECK, "full", illustratedSet);
@@ -73,4 +73,8 @@ test("getCardEsotericProfile provides astrological correspondence and prompts fo
     assert.ok(profile.soulMeaning.length > 10);
     assert.ok(profile.mirrorPrompt.endsWith("?"));
   }
+  const pageFires = getCardEsotericProfile(DECK.find((c) => c.id === "bastos-S")!);
+  assert.ok(pageFires.correspondence.includes("Tierra de Fuego"));
+  const guardianWaters = getCardEsotericProfile(DECK.find((c) => c.id === "copas-S")!);
+  assert.ok(guardianWaters.correspondence.includes("Tierra de Agua"));
 });
