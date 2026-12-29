@@ -6,6 +6,7 @@ Aplicación web interactiva de Tarot en español con la baraja completa de **78 
 
 - Node.js 24+ (para ejecutar `node server.ts` directamente en producción) o `tsx` en desarrollo.
 - Variable opcional `GEMINI_API_KEY` en el entorno del servidor (ver `.env.example`). Sin ella, los endpoints de lectura, horizonte diario y turnos escritos siguen funcionando con respaldos deterministas locales; la generación de imágenes y la voz en vivo sí requieren la clave.
+- Variable opcional `SUMUP_WEBHOOK_SECRET` en el entorno del servidor. Al definirla, `/api/bookings/confirm` y `/api/pass/activate` exigen verificación y queda activo el webhook firmado `POST /api/webhooks/sumup` (`x-sumup-signature` HMAC-SHA256 o `x-arcana-webhook-secret`). Sin ella, el flujo de enlace directo de SumUp sigue operativo y la duración del Pase queda fijada a 30 días en el servidor.
 
 ## Comandos principales
 

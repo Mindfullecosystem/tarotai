@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,6 +33,7 @@ import {
 } from "./src/lib/bookingCalendar.ts";
 import {
   ALL_CATALOG_PLANS,
+  PASS_DURATION_DAYS,
   isValidEmail,
 } from "./src/lib/accessQuota.ts";
 import {
@@ -92,6 +94,45 @@ const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp
 const MAX_ORACLE_CONTEXT_CHARS = 4000;
 const WS_MAX_PAYLOAD_BYTES = 256 * 1024;
 const CATALOG_PLANS_BY_ID = new Map(ALL_CATALOG_PLANS.map((p) => [p.id, p]));
+const BOOKING_CODE_PATTERN = /^ARC-[A-Z0-9-]{4,24}$/i;
+
+function timingSafeEqualString(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function getSumupWebhookSecret(): string {
+  return (process.env.SUMUP_WEBHOOK_SECRET || "").trim();
+}
+
+function verifyWebhookRequest(
+  req: express.Request,
+  rawBody?: Buffer
+): boolean {
+  const secret = getSumupWebhookSecret();
+  if (!secret) return false;
+
+  const headerSecret = req.get("x-arcana-webhook-secret")?.trim() || "";
+  if (headerSecret && timingSafeEqualString(headerSecret, secret)) {
+    return true;
+  }
+
+  const signature = req.get("x-sumup-signature")?.trim() || "";
+  if (signature && rawBody) {
+    const cleanSig = signature.replace(/^sha256=/i, "");
+    const expected = crypto
+      .createHmac("sha256", secret)
+      .update(rawBody)
+      .digest("hex");
+    if (timingSafeEqualString(cleanSig, expected)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 async function generateContentWithFallback(
   ai: GoogleGenAI,
@@ -143,7 +184,14 @@ async function startServer() {
     res.setHeader("X-Frame-Options", "SAMEORIGIN");
     next();
   });
-  app.use(express.json({ limit: "12mb" }));
+  app.use(
+    express.json({
+      limit: "12mb",
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: Buffer }).rawBody = buf;
+      },
+    })
+  );
 
   // Cache static card illustrations efficiently in both dev and production
   app.use(
@@ -260,16 +308,87 @@ async function startServer() {
 
   /**
    * POST /api/bookings/confirm
-   * Marca una reserva como confirmada cuando la persona vuelve tras abonar en SumUp.
+   * Marca una reserva como confirmada. Si SUMUP_WEBHOOK_SECRET está configurado,
+   * exige firma/secreto válido para evitar confirmaciones sin pago verificado.
    */
   app.post("/api/bookings/confirm", (req, res) => {
+    const secret = getSumupWebhookSecret();
+    const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
+    if (secret && !verifyWebhookRequest(req, rawBody)) {
+      res.status(403).json({
+        error: "La confirmación de pago requiere verificación del webhook de SumUp.",
+      });
+      return;
+    }
     const { bookingCode = "" } = (req.body ?? {}) as Record<string, unknown>;
-    const updated = confirmBookingPaymentInStore(STORE_FILE, String(bookingCode));
+    const cleanCode = String(bookingCode).trim();
+    if (!BOOKING_CODE_PATTERN.test(cleanCode)) {
+      res.status(400).json({ error: "El código de reserva no tiene un formato válido." });
+      return;
+    }
+    const updated = confirmBookingPaymentInStore(STORE_FILE, cleanCode);
     if (!updated) {
       res.status(404).json({ error: "No encontramos esa referencia de reserva." });
       return;
     }
     res.json({ ok: true, booking: updated });
+  });
+
+  /**
+   * POST /api/webhooks/sumup
+   * Webhook oficial para confirmar reservas y activar el Pase Digital «Círculo Lunar»
+   * tras verificar la firma HMAC-SHA256 o cabecera secreta con SUMUP_WEBHOOK_SECRET.
+   */
+  app.post("/api/webhooks/sumup", (req, res) => {
+    const secret = getSumupWebhookSecret();
+    if (!secret) {
+      res.status(503).json({
+        error: "SUMUP_WEBHOOK_SECRET no está configurado en el servidor.",
+      });
+      return;
+    }
+
+    const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
+    if (!verifyWebhookRequest(req, rawBody)) {
+      res.status(401).json({ error: "Firma de webhook inválida." });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const status = String(body.status || "").trim().toUpperCase();
+    const eventType = String(body.event_type || "").trim().toUpperCase();
+    const isPaid =
+      status === "PAID" ||
+      eventType === "CHECKOUT_STATUS_CHANGED" && status === "PAID" ||
+      eventType === "PAYMENT_CONFIRMED";
+
+    if (!isPaid) {
+      res.json({ ok: true, ignored: true });
+      return;
+    }
+
+    const bookingCode = String(body.bookingCode || body.checkout_reference || "").trim();
+    if (!bookingCode || !BOOKING_CODE_PATTERN.test(bookingCode)) {
+      res.status(400).json({ error: "Falta una referencia de reserva válida (bookingCode)." });
+      return;
+    }
+
+    const updated = confirmBookingPaymentInStore(STORE_FILE, bookingCode);
+    if (!updated) {
+      res.status(404).json({ error: "No encontramos esa referencia de reserva." });
+      return;
+    }
+
+    let pass = null;
+    if (updated.planId === "pase-lunar" && isValidEmail(updated.email)) {
+      pass = activatePassInStore(STORE_FILE, {
+        email: updated.email,
+        name: updated.name,
+        durationDays: PASS_DURATION_DAYS,
+      });
+    }
+
+    res.json({ ok: true, booking: updated, pass });
   });
 
   /**
@@ -318,12 +437,22 @@ async function startServer() {
   /**
    * POST /api/pass/activate
    * Registra un Pase Digital «Círculo Lunar» vinculado a un correo para poder recuperarlo entre dispositivos.
+   * Si SUMUP_WEBHOOK_SECRET está configurado, exige verificación; en modo enlace directo limita siempre la duración a PASS_DURATION_DAYS.
    */
   app.post("/api/pass/activate", (req, res) => {
+    const secret = getSumupWebhookSecret();
+    const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody;
+    if (secret && !verifyWebhookRequest(req, rawBody)) {
+      res.status(403).json({
+        error: "La activación del Pase requiere verificación del webhook de SumUp.",
+      });
+      return;
+    }
+
     const {
       email = "",
       name = "",
-      durationDays = 30,
+      durationDays = PASS_DURATION_DAYS,
     } = (req.body ?? {}) as Record<string, unknown>;
 
     const cleanEmail = String(email || "").trim().toLowerCase();
@@ -334,10 +463,17 @@ async function startServer() {
       return;
     }
 
+    const requestedDays = Number(durationDays);
+    const safeDurationDays = secret
+      ? Number.isFinite(requestedDays) && requestedDays > 0
+        ? requestedDays
+        : PASS_DURATION_DAYS
+      : PASS_DURATION_DAYS;
+
     const record = activatePassInStore(STORE_FILE, {
       email: cleanEmail,
       name: String(name || ""),
-      durationDays: Number(durationDays),
+      durationDays: safeDurationDays,
     });
 
     res.json({

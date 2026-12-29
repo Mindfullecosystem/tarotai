@@ -64,6 +64,30 @@
       "created_at": "2026-12-29T22:01:51.006Z",
       "sender": "ios",
       "is_cancelled": false
+    },
+    {
+      "id": "1d970793-74e6-451d-9d2c-c78713131b8d",
+      "role": "agent",
+      "content": "Ejecutando la verificación de tipos, las pruebas unitarias y el build con `vite v6.4.6` tras aplicar los parches y mejoras en el servidor.\nSí, encontré varias mejoras reales de seguridad, validación y mantenimiento y ya las apliqué:\n\n### Mejoras aplicadas\n1. **Parches de seguridad en dependencias (`npm audit fix`):**\n   - Corregidas las **3 vulnerabilidades** (`found 0 vulnerabilities`):\n     - `vite`: `6.4.3` → `6.4.6` (crítica — incluía exposición en red del servidor de desarrollo, ejecución de scripts cross-origin y bypass de `server.fs.allow`).\n     - `source-map-js`: `1.2.1` → `1.3.0` (alta — DoS).\n     - `semver`: `6.3.1` → `6.3.2` (moderada — ReDoS).\n2. **Endurecimiento y limpieza en [server.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/server.ts):**\n   - **Cabeceras de seguridad** (`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: SAMEORIGIN`), sin romper los popups de Firebase Auth.\n   - **Precio y nombre canónicos en `POST /api/bookings`:** si `planId` coincide con un plan de `ALL_CATALOG_PLANS`, el servidor impone su `name` y `price` reales en lugar de confiar en los enviados por el cliente.\n   - **Reutilización de `isValidEmail`** en `/api/bookings`, `/api/leads`, `/api/pass/activate` y `/api/pass/status`.\n   - **Validación defensiva de `req.body`** (`req.body ?? {}`) en `/api/daily-horizon`, `/api/spread-reading`, `/api/oracle-turn` y `/api/cards/forge` para que peticiones vacías respondan `400` en vez de lanzar un error interno.\n   - **Allowlist de MIME** en `/api/cards/forge` (`image/png`, `image/jpeg`, `image/webp`).\n   - **Límites en WebSocket `/api/oracle-live`:** `maxPayload` de 256 KB y recorte de `context` a 4 000 caracteres.\n   - **Helper `generateContentWithFallback`:** elimina la lógica duplicada de reintento (`gemini-4-hydrogen` → `gemini-3.1-flash-lite`) en los 3 endpoints de texto.\n3. **Visibilidad de errores en [serverStore.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/lib/serverStore.ts):**\n   - `readStore` ahora registra un `console.warn` si `.data/arcana-store.json` existe y no se puede parsear, en vez de fallar en silencio.\n4. **Script `npm test`:**\n   - Añadido `\"test\": \"tsx --test src/data/*.test.ts src/lib/*.test.ts\"` en [package.json](https://github.com/Mindfullecosystem/tarotai/blob/main/package.json) y reflejado en [README.md](https://github.com/Mindfullecosystem/tarotai/blob/main/README.md).\n\n### Verificaciones\n- `npm audit` → **0 vulnerabilidades**.\n- `npm run typecheck` → OK.\n- `npm test` → **51 / 51 pruebas superadas**.\n- `npm run build` → OK con `vite v6.4.6` (3,63 s).\n- **Smoke test de producción (`NODE_ENV=production node server.ts`):**\n  - Cabeceras de seguridad presentes y sin `X-Powered-By`.\n  - `POST /api/daily-horizon` sin cuerpo → `400`.\n  - `POST /api/bookings` enviando `price: 0.01` y `planName: \"Fake\"` para `sesion-directo` → guardado con `price: 45` y `planName: \"Sesión Privada 1 a 1 en Directo\"`.\n\n### Pendientes recomendados (no tocados para no romper flujos externos)\n- **Verificación real de pagos en servidor:** `/api/pass/activate` y `/api/bookings/confirm` aceptan llamadas sin verificación de webhook de SumUp; en producción conviene validarlos con el webhook/API de SumUp para evitar activaciones sin pago.\n- **Permisos OAuth mínimos en [workspaceAuth.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/lib/workspaceAuth.ts):** actualmente solicita scopes muy amplios (`drive`, `drive.activity`, `drive.scripts`, `drive.meet.readonly`, `drive.photos.readonly`, etc.), aunque la app solo necesita acceso a archivos/carpetas de Drive y Google Sheets.\n\nLos cambios quedan guardados en el repositorio.",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "70773d55-9c7e-43c2-b4cb-bbb3270c34ae",
+      "created_at": "2026-12-29T22:03:11.850Z",
+      "sender": "macOS",
+      "is_cancelled": false
+    },
+    {
+      "id": "4635c517-803e-4410-9d8a-787a5c58673d",
+      "role": "user",
+      "content": "okey actualizadlo",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-29T22:15:05.037Z",
+      "sender": "ios",
+      "is_cancelled": false
     }
   ]
 }
