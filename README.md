@@ -14,4 +14,4 @@ Aplicación web interactiva de Tarot en español con la baraja completa de **78 
 - `npm run build` — Genera la compilación optimizada de producción en `dist/`.
 - `npm start` — Ejecuta el servidor en modo producción (`NODE_ENV=production node server.ts`).
 - `npm run lint` / `npm run typecheck` — Verifica tipos con TypeScript (`tsc --noEmit`).
-- `npx tsx --test src/data/*.test.ts src/lib/*.test.ts` — Ejecuta la batería completa de pruebas unitarias (12 archivos, 51 pruebas).
+- `npm test` — Ejecuta la batería completa de pruebas unitarias (12 archivos, 51 pruebas).

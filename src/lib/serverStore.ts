@@ -78,7 +78,11 @@ export function readStore(filePath: string): ArcanaStoreData {
           ? parsed.bookedSlots
           : {},
     };
-  } catch {
+  } catch (err) {
+    console.warn(
+      `[arcana-store] No se pudo leer ${filePath}, usando almacén vacío en memoria:`,
+      err instanceof Error ? err.message : err
+    );
     return createEmptyStoreData();
   }
 }

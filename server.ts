@@ -31,6 +31,10 @@ import {
   SCHEDULE_TIMEZONE,
 } from "./src/lib/bookingCalendar.ts";
 import {
+  ALL_CATALOG_PLANS,
+  isValidEmail,
+} from "./src/lib/accessQuota.ts";
+import {
   activatePassInStore,
   confirmBookingPaymentInStore,
   createBookingInStore,
@@ -84,6 +88,38 @@ function formatUpstreamGeminiError(err: unknown): string {
 }
 
 const VALID_VOICES = new Set(["Puck", "Charon", "Kore", "Fenrir", "Zephyr"]);
+const ALLOWED_IMAGE_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+const MAX_ORACLE_CONTEXT_CHARS = 4000;
+const WS_MAX_PAYLOAD_BYTES = 256 * 1024;
+const CATALOG_PLANS_BY_ID = new Map(ALL_CATALOG_PLANS.map((p) => [p.id, p]));
+
+async function generateContentWithFallback(
+  ai: GoogleGenAI,
+  contents: string,
+  baseConfig: Record<string, unknown>
+) {
+  try {
+    return await ai.models.generateContent({
+      model: "gemini-4-hydrogen",
+      contents,
+      config: {
+        ...baseConfig,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        abortSignal: AbortSignal.timeout(3500),
+      },
+    });
+  } catch {
+    return await ai.models.generateContent({
+      model: "gemini-3.1-flash-lite",
+      contents,
+      config: {
+        ...baseConfig,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        abortSignal: AbortSignal.timeout(3000),
+      },
+    });
+  }
+}
 
 function buildOracleSystemInstruction(initialContext?: string): string {
   const base = [
@@ -101,6 +137,12 @@ function buildOracleSystemInstruction(initialContext?: string): string {
 async function startServer() {
   const app = express();
   app.disable("x-powered-by");
+  app.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("X-Frame-Options", "SAMEORIGIN");
+    next();
+  });
   app.use(express.json({ limit: "12mb" }));
 
   // Cache static card illustrations efficiently in both dev and production
@@ -150,7 +192,7 @@ async function startServer() {
     } = (req.body ?? {}) as Record<string, unknown>;
 
     const cleanEmail = String(email || "").trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+    if (!isValidEmail(cleanEmail)) {
       res.status(400).json({
         error: "Introduce un correo electrónico válido para registrar tu reserva.",
       });
@@ -158,9 +200,16 @@ async function startServer() {
     }
 
     const cleanPlanId = String(planId || "").trim();
-    const cleanPlanName = String(planName || "Reserva en Arcana").trim().slice(0, 120);
+    const canonicalPlan = CATALOG_PLANS_BY_ID.get(cleanPlanId);
+    const cleanPlanName = canonicalPlan
+      ? canonicalPlan.name
+      : String(planName || "Reserva en Arcana").trim().slice(0, 120);
     const numPrice = Number(price);
-    const safePrice = Number.isFinite(numPrice) && numPrice >= 0 ? numPrice : 0;
+    const safePrice = canonicalPlan
+      ? canonicalPlan.price
+      : Number.isFinite(numPrice) && numPrice >= 0
+      ? numPrice
+      : 0;
 
     const cleanDate = typeof dateIso === "string" ? dateIso.trim() : "";
     const cleanTime = typeof time === "string" ? time.trim() : "";
@@ -240,7 +289,7 @@ async function startServer() {
     } = (req.body ?? {}) as Record<string, unknown>;
 
     const cleanEmail = String(email || "").trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+    if (!isValidEmail(cleanEmail)) {
       res.status(400).json({
         error: "Introduce un correo electrónico válido para continuar.",
       });
@@ -278,7 +327,7 @@ async function startServer() {
     } = (req.body ?? {}) as Record<string, unknown>;
 
     const cleanEmail = String(email || "").trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+    if (!isValidEmail(cleanEmail)) {
       res.status(400).json({
         error: "Introduce un correo electrónico válido para vincular tu Pase.",
       });
@@ -305,7 +354,7 @@ async function startServer() {
   app.get("/api/pass/status", (req, res) => {
     const rawEmail = typeof req.query.email === "string" ? req.query.email : "";
     const cleanEmail = rawEmail.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanEmail)) {
+    if (!isValidEmail(cleanEmail)) {
       res.status(400).json({
         error: "Introduce un correo electrónico válido para comprobar tu Pase.",
       });
@@ -331,7 +380,8 @@ async function startServer() {
    */
   app.post("/api/daily-horizon", async (req, res) => {
     try {
-      const { dateIso, zodiacSignId = "auto", pulledCards = [] } = req.body as {
+      const { dateIso, zodiacSignId = "auto", pulledCards = [] } = (req.body ??
+        {}) as {
         dateIso?: string;
         zodiacSignId?: ZodiacSignId | "auto";
         pulledCards?: PulledCardSummary[];
@@ -442,30 +492,10 @@ async function startServer() {
 
       let response;
       try {
-        response = await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: prompt,
-          config: {
-            ...sharedConfig,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            abortSignal: AbortSignal.timeout(3500),
-          },
-        });
+        response = await generateContentWithFallback(ai, prompt, sharedConfig);
       } catch {
-        try {
-          response = await ai.models.generateContent({
-            model: "gemini-3.1-flash-lite",
-            contents: prompt,
-            config: {
-              ...sharedConfig,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-              abortSignal: AbortSignal.timeout(3000),
-            },
-          });
-        } catch {
-          res.json(baseline);
-          return;
-        }
+        res.json(baseline);
+        return;
       }
 
       const rawJson = response.text?.trim();
@@ -530,7 +560,7 @@ async function startServer() {
         spreadId = "tiempo",
         question = "",
         cards = [],
-      } = req.body as {
+      } = (req.body ?? {}) as {
         spreadId?: SpreadSchemaId;
         question?: string;
         cards?: SpreadCardInput[];
@@ -617,30 +647,10 @@ async function startServer() {
 
       let response;
       try {
-        response = await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: prompt,
-          config: {
-            ...sharedConfig,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            abortSignal: AbortSignal.timeout(3500),
-          },
-        });
+        response = await generateContentWithFallback(ai, prompt, sharedConfig);
       } catch {
-        try {
-          response = await ai.models.generateContent({
-            model: "gemini-3.1-flash-lite",
-            contents: prompt,
-            config: {
-              ...sharedConfig,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-              abortSignal: AbortSignal.timeout(3000),
-            },
-          });
-        } catch {
-          res.json(baseline);
-          return;
-        }
+        res.json(baseline);
+        return;
       }
 
       const rawJson = response.text?.trim();
@@ -681,7 +691,7 @@ async function startServer() {
         contextSummary = "",
         cards = [],
         priorTurns = [],
-      } = req.body as {
+      } = (req.body ?? {}) as {
         userMessage?: string;
         contextSummary?: string;
         cards?: VoiceTranscriptCardSnapshot[];
@@ -747,38 +757,20 @@ async function startServer() {
 
       let response;
       try {
-        response = await ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: prompt,
-          config: {
-            systemInstruction,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-            abortSignal: AbortSignal.timeout(3500),
-          },
+        response = await generateContentWithFallback(ai, prompt, {
+          systemInstruction,
         });
       } catch {
-        try {
-          response = await ai.models.generateContent({
-            model: "gemini-3.1-flash-lite",
-            contents: prompt,
-            config: {
-              systemInstruction,
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-              abortSignal: AbortSignal.timeout(3000),
-            },
-          });
-        } catch {
-          res.json({
-            reply: composeDeterministicOracleReply({
-              userMessage: trimmedMessage,
-              contextSummary,
-              cards: safeCards,
-              priorTurnCount: safeTurns.length,
-            }),
-            source: "local-sanctuary",
-          });
-          return;
-        }
+        res.json({
+          reply: composeDeterministicOracleReply({
+            userMessage: trimmedMessage,
+            contextSummary,
+            cards: safeCards,
+            priorTurnCount: safeTurns.length,
+          }),
+          source: "local-sanctuary",
+        });
+        return;
       }
 
       const replyText = response.text?.trim();
@@ -830,7 +822,7 @@ async function startServer() {
         aspectRatio = "3:4",
         baseImageBase64,
         baseImageMimeType,
-      } = req.body as {
+      } = (req.body ?? {}) as {
         prompt?: string;
         cardName?: string;
         suitLabel?: string;
@@ -893,10 +885,14 @@ async function startServer() {
         const cleanBase64 = baseImageBase64.includes(",")
           ? baseImageBase64.split(",")[1]
           : baseImageBase64;
+        const safeMime =
+          baseImageMimeType && ALLOWED_IMAGE_MIME_TYPES.has(baseImageMimeType)
+            ? baseImageMimeType
+            : "image/png";
         parts.push({
           inlineData: {
             data: cleanBase64,
-            mimeType: baseImageMimeType || "image/png",
+            mimeType: safeMime,
           },
         });
       }
@@ -957,7 +953,7 @@ async function startServer() {
   const httpServer = http.createServer(app);
 
   // WebSocketServer para conversación de voz en tiempo real con Gemini Live (gemini-3.8-live)
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: WS_MAX_PAYLOAD_BYTES });
 
   httpServer.on("upgrade", (request, socket, head) => {
     try {
@@ -979,7 +975,10 @@ async function startServer() {
     (clientWs: WebSocket, _req: http.IncomingMessage, parsedUrl?: URL) => {
       const requestedVoice = parsedUrl?.searchParams.get("voice") || "Kore";
       const voiceName = VALID_VOICES.has(requestedVoice) ? requestedVoice : "Kore";
-      const initialContext = parsedUrl?.searchParams.get("context") || "";
+      const initialContext = (parsedUrl?.searchParams.get("context") || "").slice(
+        0,
+        MAX_ORACLE_CONTEXT_CHARS
+      );
 
       let closed = false;
       const safeSend = (payload: Record<string, unknown>) => {

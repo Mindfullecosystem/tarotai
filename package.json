@@ -6,6 +6,7 @@
     "dev": "tsx server.ts",
     "build": "vite build",
     "start": "node server.ts",
+    "test": "tsx --test src/data/*.test.ts src/lib/*.test.ts",
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit"
   },
