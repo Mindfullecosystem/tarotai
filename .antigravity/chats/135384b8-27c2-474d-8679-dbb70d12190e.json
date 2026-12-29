@@ -3,6 +3,43 @@
   "name": "Explain how this project works en",
   "createdAt": "2026-12-29T21:43:09.670Z",
   "filename": "135384b8-27c2-474d-8679-dbb70d12190e.json",
-  "geminiStarted": false,
-  "messages": []
+  "geminiStarted": true,
+  "messages": [
+    {
+      "id": "f45a3133-eae4-4804-b33f-42cd0a03bc2e",
+      "role": "user",
+      "content": "Explain how this project works en español",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-29T21:43:52.970Z",
+      "sender": "ios",
+      "is_cancelled": false
+    },
+    {
+      "id": "1dde94d1-cc05-4806-97d4-e8f10a3b6fe9",
+      "role": "agent",
+      "content": "**Arcana** es una aplicación web full-stack de Tarot interactivo en español. Combina una interfaz editorial con IA generativa (Google Gemini), voz en tiempo real, sincronización con Google Workspace, un minijuego 3D y reservas de sesiones con pago vía SumUp.\n\n### 1. Stack y estructura general\n- **Frontend:** React 18, TypeScript, Vite 6, Tailwind CSS 4, `lucide-react`, `three` (WebGL) y `canvas-confetti` ([package.json](https://github.com/Mindfullecosystem/tarotai/blob/main/package.json)).\n- **Backend unificado:** [server.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/server.ts) (Express 5 + `ws`) que sirve la API REST, el WebSocket de voz y, en desarrollo, el middleware de Vite (en producción sirve `dist/`).\n- **IA:** `@google/genai` siempre del lado del servidor usando `GEMINI_API_KEY` ([.env.example](https://github.com/Mindfullecosystem/tarotai/blob/main/.env.example)).\n- **Auth y nube:** Firebase Auth para Google OAuth en [workspaceAuth.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/lib/workspaceAuth.ts) (con el token guardado solo en memoria) y APIs de Google Drive/Sheets en [workspaceApi.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/lib/workspaceApi.ts).\n- **Persistencia local:** en servidor usa un JSON atómico en `.data/arcana-store.json` gestionado por [serverStore.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/lib/serverStore.ts); en navegador usa `localStorage` para caché, tema, estado de la carta diaria y cuotas.\n\n### 2. El mazo de cartas\n- La base lógica de las **78 cartas** (22 Arcanos Mayores + 56 Menores) está en [tarot.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/data/tarot.ts).\n- El arte personalizado se vincula en [customCards.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/data/customCards.ts), que cubre **las 78 cartas en 86 láminas `.webp`** (incluyendo variantes) ubicadas en `public/assets/aistudio/`. Los palos menores se renombran como **Agua** (Copas), **Fuego** (Bastos), **Tierra** (Oros) y **Viento** (Espadas).\n  > *Nota:* [README.md](https://github.com/Mindfullecosystem/tarotai/blob/main/README.md) está algo desactualizado (menciona 38 cartas y 43 láminas «Aguas y Raíces»), aunque los datos reales ya contienen el mazo completo.\n\n### 3. Módulos y flujo en el frontend\nEl punto de entrada [App.tsx](https://github.com/Mindfullecosystem/tarotai/blob/main/src/App.tsx) envuelve la app en 5 contextos: `ThemeProvider`, `StardustProvider`, `WorkspaceProvider`, `CustomDeckProvider` y `AccessProvider`. Carga de forma diferida (*lazy*) los módulos pesados:\n\n- **Ritual Diario y Horizonte Diario** ([DailyRitual.tsx](https://github.com/Mindfullecosystem/tarotai/blob/main/src/components/DailyRitual.tsx)): muestra la carta del día, la fase lunar, el Arcano natal y un horóscopo personalizado generado en `POST /api/daily-horizon` combinando fecha, signo y cartas extraídas previamente.\n- **Sala de Lectura:** ofrece **5 esquemas de tirada** definidos en [spreadReading.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/lib/spreadReading.ts) (`tiempo`, `amor`, `decision`, `brujula` y `consejo` de 1 carta). Interpreta las cartas juntas según la pregunta mediante `POST /api/spread-reading`.\n- **Galería / Taller de Láminas** ([CustomDeckStudio.tsx](https://github.com/Mindfullecosystem/tarotai/blob/main/src/components/CustomDeckStudio.tsx)): permite explorar la colección, subir imágenes o traerlas desde Drive, y generar/editar nuevas cartas con IA vía `POST /api/cards/forge` (modelo `gemini-nano-banana-2.1`).\n- **Cámara de Voz del Oráculo** ([VoiceOracleModal.tsx](https://github.com/Mindfullecosystem/tarotai/blob/main/src/components/VoiceOracleModal.tsx)): se conecta por WebSocket a `/api/oracle-live`, que actúa como puente hacia **Gemini Live** (`gemini-3.8-live`) enviando y recibiendo audio PCM de 16 kHz y transcripciones en tiempo real. También soporta turnos escritos en `POST /api/oracle-turn`.\n- **Diario Lunar y Google Workspace** ([readingSheetExportService.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/services/readingSheetExportService.ts)): exporta lecturas individuales o por lotes a una hoja de cálculo de Google Sheets y guarda documentos/imágenes en la carpeta `Arcana · Oráculo de Tarot` de Google Drive.\n- **Santuario 3D** ([TarotRealmGame.tsx](https://github.com/Mindfullecosystem/tarotai/blob/main/src/game/TarotRealmGame.tsx)): minijuego interactivo en Three.js (con audio procedural) donde recolectas esencias y despiertas 3 cartas que se registran como lectura.\n- **Cuotas, reservas y pagos** ([accessQuota.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/lib/accessQuota.ts), [CheckoutModal.tsx](https://github.com/Mindfullecosystem/tarotai/blob/main/src/components/CheckoutModal.tsx)): controla los límites gratuitos (1 consejo diario, 1.ª tirada profunda gratis, 2.ª al dejar correo y 1 por cada media lunación; 2 min de voz y 3 turnos escritos), el **Pase «Círculo Lunar»** (`/api/pass/activate`, `/api/pass/status`), las reservas con bloqueo de horario y enlace a Google Calendar (`/api/slots`, `/api/bookings`, `/api/bookings/confirm`) y el enlace de pago hacia **SumUp**.\n- **Experiencia visual:** soporte de temas `night` / `sky` y texto de confort ([ThemeContext.tsx](https://github.com/Mindfullecosystem/tarotai/blob/main/src/context/ThemeContext.tsx)), además de un sistema de partículas de polvo estelar ([stardust.ts](https://github.com/Mindfullecosystem/tarotai/blob/main/src/lib/stardust.ts)).\n\n### 4. Respaldo sin IA (fallbacks deterministas)\nLos endpoints de texto y voz (`/api/daily-horizon`, `/api/spread-reading`, `/api/oracle-turn`) usan `gemini-4-hydrogen` con *fallback* a `gemini-3.1-flash-lite` y tiempos de espera cortos (3–3,5 s). Si falta `GEMINI_API_KEY` o la API falla/tarda demasiado, el servidor responde igualmente usando compositores deterministas locales para no interrumpir la lectura.\n\n### 5. Comandos principales\n- `npm run dev` — Levanta Express + Vite en `http://localhost:3000`.\n- `npm run build` — Compila el frontend en `dist/` (con *chunks* separados para React, Three.js y Firebase en [vite.config.js](https://github.com/Mindfullecosystem/tarotai/blob/main/vite.config.js)).\n- `npm start` — Ejecuta el servidor en modo producción (`node server.ts`).\n- `npm run lint` / `npm run typecheck` — Comprueba tipos con `tsc --noEmit`.\n- Pruebas unitarias (`*.test.ts` en `src/data/` y `src/lib/`): se ejecutan con `npx tsx --test ...` tal como indica el [README.md](https://github.com/Mindfullecosystem/tarotai/blob/main/README.md).",
+      "status": "completed",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": "f45a3133-eae4-4804-b33f-42cd0a03bc2e",
+      "created_at": "2026-12-29T21:44:19.437Z",
+      "sender": "macOS",
+      "is_cancelled": false
+    },
+    {
+      "id": "45882ccd-4fe7-4577-b952-491cfd9314f8",
+      "role": "user",
+      "content": "perfecto haz todo eso que indicas para desarrollar la web",
+      "status": "pending",
+      "model": "gemini-helium-high",
+      "client_type": "gemini-bridge",
+      "parent_message_id": null,
+      "created_at": "2026-12-29T21:47:39.940Z",
+      "sender": "ios",
+      "is_cancelled": false
+    }
+  ]
 }
